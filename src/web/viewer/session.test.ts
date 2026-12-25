@@ -249,6 +249,44 @@ describe('events', () => {
         expect(session.me.value).toEqual(renamed);
     });
 
+    it('keeps what was announced while the threads were loading', async () => {
+        const server = fakeServer();
+        const listed = thread('t1', { comments: [comment('t1', 'Before')] });
+        const deleted = thread('t2', { comments: [comment('t2', 'Deleted')] });
+        server.threads.set(listed.id, listed);
+        server.threads.set(deleted.id, deleted);
+        let release = () => {};
+        server.state.listHeld = new Promise((resolve) => {
+            release = resolve;
+        });
+        // All of it happened after the list was read, and arrives before it.
+        const replied = { ...listed, comments: [...listed.comments, comment('t1', 'Reply')] };
+        const added = thread('t3', { comments: [comment('t3', 'New')] });
+        server.state.events = [
+            { type: 'thread', thread: replied },
+            { type: 'thread-deleted', id: deleted.id },
+            { type: 'thread', thread: added },
+        ];
+        const session = createReviewSession('tok', SHARED, 'key');
+
+        session.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        // Shown at once, without waiting for the list.
+        expect(session.loaded.value).toBe(false);
+        expect(session.threads.value.map((t) => t.id).sort()).toEqual(['t1', 't3']);
+
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+        session.disconnect();
+        expect(session.loaded.value).toBe(true);
+        const bodies = Object.fromEntries(
+            session.threads.value.map((t) => [t.id, t.comments.map((c) => c.body)]),
+        );
+        expect(bodies).toEqual({ t1: ['Before', 'Reply'], t3: ['New'] });
+        // The list alone is enough: nothing is loaded again.
+        expect(server.requests.filter((r) => r === 'GET /api/s/tok/threads')).toHaveLength(1);
+    });
+
     it('stops offering an earlier version once it is deleted', async () => {
         const server = fakeServer();
         const version = (number: number) => ({

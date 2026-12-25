@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A comment, deletion or new name that arrives while a review space is still loading its threads no longer disappears until the next change or reload
+
 ## [0.2.2] - 2026-11-26
 
 ### Changed

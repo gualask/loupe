@@ -97,6 +97,7 @@ export function createReviewSession(
             threads.value = list;
             if (!outdated.value) loaded.value = true;
         },
+        apply: applyEvent,
     });
     const { perform } = changes;
 
@@ -133,7 +134,7 @@ export function createReviewSession(
         if (me.value) shared.value = { ...shared.value, me: named(me.value) };
     }
 
-    function handleEvent(event: ShareEvent) {
+    function applyEvent(event: ShareEvent) {
         if (event.type === 'thread') upsert(event.thread);
         else if (event.type === 'thread-deleted') {
             threads.value = threads.value.filter((t) => t.id !== event.id);
@@ -163,7 +164,7 @@ export function createReviewSession(
         closeStream = openEventStream<ShareEvent>(`/api${base}/events`, headers(), {
             // Events missed while disconnected are recovered by refetching.
             onOpen: changes.resync,
-            onEvent: handleEvent,
+            onEvent: changes.receive,
             onRefused: (code) => {
                 if (code === 'version_changed') outdated.value = true;
                 else unavailable.value = true;

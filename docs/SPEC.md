@@ -326,7 +326,8 @@ version, which review spaces stop offering for comparison.
 Loupe runs as a single process, so an in-memory pub/sub hub is sufficient. The client reads the
 stream with `fetch`, so it can send the viewer key, reconnects with backoff, and refetches the
 threads on every (re)connection instead of replaying missed events, once its pending actions
-are saved so the refetch does not hide them. The stream sends a heartbeat every 25 seconds
+are saved so the refetch does not hide them. Events that arrive during the refetch apply at once
+and again on its answer, which may have been read before them. The stream sends a heartbeat every 25 seconds
 and `X-Accel-Buffering: no`, so proxies neither drop it as idle nor hold events back.
 Regenerating the link or deleting the mockup or its project ends its open streams at once. As
 a safety net, each version also checks its link at every heartbeat, with one lookup for all its

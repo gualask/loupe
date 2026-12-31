@@ -1,7 +1,7 @@
 // Maintenance commands, run inside the container as `loupe <command>`.
 import { createAccountLink, isActive } from './auth/accounts.ts';
 import { loadConfig } from './config.ts';
-import { closeDb, openDataDb } from './db/client.ts';
+import { closeDb, openDb } from './db/client.ts';
 import { findUserByUsername } from './db/users.ts';
 
 const USAGE = 'Usage: loupe reset-link <username>';
@@ -15,7 +15,7 @@ const [command, username] = process.argv.slice(2);
 if (command !== 'reset-link' || !username) fail(USAGE);
 
 const config = loadConfig();
-const db = openDataDb(config.dataDir);
+const db = openDb(config);
 const user = findUserByUsername(db, username.toLowerCase());
 if (!user) fail(`No user named "${username}".`);
 if (!isActive(user)) fail(`User "${user.username}" is disabled.`);

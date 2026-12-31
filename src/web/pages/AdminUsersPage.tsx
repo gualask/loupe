@@ -1,10 +1,19 @@
 import { useState } from 'preact/hooks';
-import type { AccountLink, AdminUser, Role } from '../../shared/api/auth.ts';
+import {
+    type AccountLink,
+    type AdminUser,
+    accountLinkSchema,
+    adminUserSchema,
+    adminUsersSchema,
+    INVITE_HOURS,
+    type Role,
+    roleSchema,
+} from '../../shared/api/auth.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { api } from '../lib/api.ts';
 import { useAction } from '../lib/form.ts';
 import { formatDateTime, ROLE_LABELS } from '../lib/format.ts';
-import { useResource } from '../lib/resource.ts';
+import { useApiResource } from '../lib/resource.ts';
 import { currentUser } from '../lib/session.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -14,16 +23,14 @@ import { LoadStatus } from '../ui/LoadStatus.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Section } from '../ui/Section.tsx';
 import { Select } from '../ui/Select.tsx';
-import { CARD_CLASS } from '../ui/styles.ts';
-
-const ROLES = Object.keys(ROLE_LABELS) as Role[];
+import { CARD_CLASS, TEXT } from '../ui/styles.ts';
 
 /** A single-use account link to copy, with how long it works: "<label> until <date>." */
 function AccountLinkField({ link, label }: { link: AccountLink; label: string }) {
     return (
         <div class="flex flex-col gap-1.5">
             <CopyField value={link.url} />
-            <p class="text-stone-500 text-xs">
+            <p class={TEXT.meta}>
                 {label} until {formatDateTime(link.expiresAt)}.
             </p>
         </div>
@@ -38,20 +45,27 @@ function InviteSection() {
 
     const createInvite = () =>
         run(async () =>
-            setInvite({ role, link: await api.post<AccountLink>('/admin/invites', { role }) }),
+            setInvite({
+                role,
+                link: await api.post('/admin/invites', accountLinkSchema, { role }),
+            }),
         );
 
     return (
         <div class={CARD_CLASS}>
             <Section
                 title="Invite someone"
-                description="Create a single-use link and send it yourself. It expires after 48 hours."
+                description={`Create a single-use link and send it yourself. It expires after ${INVITE_HOURS} hours.`}
             >
                 <div class="flex flex-wrap items-center gap-2">
-                    <Select label="Role" value={role} onChange={(r) => setRole(r as Role)}>
-                        {ROLES.map((r) => (
-                            <option key={r} value={r}>
-                                {ROLE_LABELS[r]}
+                    <Select
+                        label="Role"
+                        value={role}
+                        onChange={(r) => setRole(roleSchema.parse(r))}
+                    >
+                        {Object.entries(ROLE_LABELS).map(([value, label]) => (
+                            <option key={value} value={value}>
+                                {label}
                             </option>
                         ))}
                     </Select>
@@ -72,19 +86,20 @@ function InviteSection() {
 }
 
 function UserRow({ user, onChange }: { user: AdminUser; onChange: (user: AdminUser) => void }) {
+    const nextRole = user.role === 'admin' ? 'editor' : 'admin';
     const isSelf = user.id === currentUser.value?.id;
     const [resetLink, setResetLink] = useState<AccountLink>();
     const { error, pending, run } = useAction();
 
     const update = (changes: { role?: Role; disabled?: boolean }) =>
         run(async () => {
-            onChange(await api.patch<AdminUser>(`/admin/users/${user.id}`, changes));
+            onChange(await api.patch(`/admin/users/${user.id}`, adminUserSchema, changes));
             // A disabled account cannot redeem its reset link, so stop showing it.
             if (changes.disabled) setResetLink(undefined);
         });
     const createResetLink = () =>
         run(async () =>
-            setResetLink(await api.post<AccountLink>(`/admin/users/${user.id}/reset-link`)),
+            setResetLink(await api.post(`/admin/users/${user.id}/reset-link`, accountLinkSchema)),
         );
 
     return (
@@ -92,15 +107,13 @@ function UserRow({ user, onChange }: { user: AdminUser; onChange: (user: AdminUs
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <div class="min-w-40 flex-1">
                     <p class="flex flex-wrap items-center gap-2">
-                        <span
-                            class={`font-medium ${user.disabled ? 'text-stone-400 line-through' : ''}`}
-                        >
+                        <span class={`font-medium ${user.disabled ? 'line-through' : ''}`}>
                             {user.displayName}
                         </span>
                         <Badge>{user.disabled ? 'Disabled' : ROLE_LABELS[user.role]}</Badge>
-                        {isSelf && <span class="text-stone-500 text-xs">(you)</span>}
+                        {isSelf && <span class={TEXT.meta}>(you)</span>}
                     </p>
-                    <p class="text-stone-500 text-xs">@{user.username}</p>
+                    <p class={TEXT.meta}>@{user.username}</p>
                 </div>
                 {!isSelf && (
                     <div class="flex flex-wrap gap-1">
@@ -109,13 +122,9 @@ function UserRow({ user, onChange }: { user: AdminUser; onChange: (user: AdminUs
                                 variant="ghost"
                                 size="sm"
                                 disabled={pending}
-                                onClick={() =>
-                                    update({
-                                        role: user.role === 'admin' ? 'editor' : 'admin',
-                                    })
-                                }
+                                onClick={() => update({ role: nextRole })}
                             >
-                                {user.role === 'admin' ? 'Make editor' : 'Make admin'}
+                                Make {nextRole}
                             </Button>
                         )}
                         {!user.disabled && (
@@ -148,7 +157,7 @@ function UserRow({ user, onChange }: { user: AdminUser; onChange: (user: AdminUs
 }
 
 export function AdminUsersPage() {
-    const users = useResource('/admin/users', api.get<AdminUser[]>);
+    const users = useApiResource('/admin/users', adminUsersSchema);
 
     const replace = (updated: AdminUser) =>
         users.update((list) => list.map((u) => (u.id === updated.id ? updated : u)));

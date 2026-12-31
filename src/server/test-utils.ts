@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, expect } from 'vitest';
 import type { PinAnchor } from '../shared/anchor.ts';
-import type { Mockup } from '../shared/api/projects.ts';
+import { type Mockup, versionUploadFields } from '../shared/api/projects.ts';
 import { createApp } from './app.ts';
 import { issueSetupLinkIfNeeded } from './auth/accounts.ts';
 import { loadConfig } from './config.ts';
@@ -164,11 +164,20 @@ export async function createSharedMockup(
         return { client, key: res.body.key as string, viewer: res.body.viewer };
     }
 
+    /** Prepare a version upload against the version and feedback the editor sees now. */
+    async function versionForm(file: FormData) {
+        const current = await editor.get(`/api/mockups/${mockup.body.id}`);
+        for (const [name, value] of Object.entries(versionUploadFields(current.body))) {
+            file.set(name, value);
+        }
+        return file;
+    }
+
     /** Uploads the next version of the mockup, on the same link; resolves to the mockup. */
     async function uploadVersion(content = '<!doctype html><main>Hello</main>') {
         const res = await editor.post(
             `/api/mockups/${mockup.body.id}/versions`,
-            htmlFile(content, 'home-v2.html'),
+            await versionForm(htmlFile(content, 'home-v2.html')),
         );
         expect(res.status).toBe(201);
         return res.body as Mockup;
@@ -184,6 +193,7 @@ export async function createSharedMockup(
         token,
         base,
         viewer,
+        versionForm,
         uploadVersion,
     };
 }

@@ -79,14 +79,12 @@ Store secrets (session ids, viewer keys, account tokens) only as SHA-256 hashes.
 
 ## Compatibility & Contracts
 
-The project is pre-release. Until the first tagged release, schema changes may replace the
-initial migration: delete `drizzle/`, run `pnpm db:generate`, and recreate local data. From the
-first release on, every schema change ships as a new generated migration and existing data must
-keep working.
+Loupe has tagged releases. Every schema change ships as a new generated migration so existing
+installations keep their data. Preserve all migrations that have shipped.
 
 ### Drizzle release candidate
 
-`drizzle-orm` and `drizzle-kit` are pinned to the exact version `1.0.0-rc.5` because `node:sqlite`
+`drizzle-orm` and `drizzle-kit` are pinned to the exact version `1.0.0-rc.6` because `node:sqlite`
 support exists only in the 1.0 line, whose release candidates still ship breaking changes. Until
 1.0 is stable:
 

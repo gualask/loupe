@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PIN_ANCHOR } from '../../shared/test-fixtures.ts';
-import { createSharedMockup, later, newThread } from '../test-utils.ts';
+import { findThread } from '../db/threads.ts';
+import { createSharedMockup, later, newThread, openStream } from '../test-utils.ts';
 
 describe('threads', () => {
     it('creates pin and general threads with their first comment', async () => {
@@ -56,9 +57,41 @@ describe('threads', () => {
         const retry = await alice.client.post(`${base}/threads`, thread);
         expect(retry).toMatchObject({ status: 200, body: first.body });
         expect((await bob.client.post(`${base}/threads`, thread)).status).toBe(409);
+        const reusedThread = newThread('Another comment', { id: thread.id });
+        const conflict = await alice.client.post(`${base}/threads`, reusedThread);
+        expect(conflict.status).toBe(409);
+        expect(conflict.body).toEqual({
+            error: 'conflict',
+            message: 'This conflicts with something that already exists. Reload and retry.',
+        });
         const reusedComment = { ...thread, id: crypto.randomUUID() };
         expect((await alice.client.post(`${base}/threads`, reusedComment)).status).toBe(409);
         expect((await alice.client.get(`${base}/threads`)).body).toHaveLength(1);
+    });
+
+    it('recognizes a deleted pin by its original creator and first comment, even if a reply was deleted last', async () => {
+        const { base, viewer, editor, mockup } = await createSharedMockup();
+        const { client } = await viewer();
+        const path = `${base}/threads`;
+        const pin = newThread('Here', { anchor: PIN_ANCHOR });
+        const reply = { id: crypto.randomUUID(), body: 'Thanks' };
+        await client.post(path, pin);
+        await editor.post(`${path}/${pin.id}/comments`, reply);
+        await editor.delete(`${base}/comments/${pin.comment.id}`);
+        await editor.delete(`${base}/comments/${reply.id}`);
+
+        expect(await client.post(path, pin)).toMatchObject({
+            status: 410,
+            body: { error: 'thread_deleted', message: 'This thread was saved and later deleted.' },
+        });
+        expect((await client.post(path, { ...pin, comment: reply })).status).toBe(409);
+        expect((await editor.post(path, pin)).status).toBe(409);
+        expect((await client.get(path)).body).toEqual([]);
+        const detail = (await editor.get(`/api/mockups/${mockup.id}`)).body;
+        expect(detail.activity).toMatchObject({ openThreads: 0, resolvedThreads: 0 });
+        expect(detail.lastCommentId).toBeNull();
+        const next = await client.post(path, newThread('Next', { anchor: PIN_ANCHOR }));
+        expect(next.body.number).toBe(2);
     });
 
     it('requires a viewer identity and a valid anchor', async () => {
@@ -92,7 +125,7 @@ describe('threads', () => {
         expect(listed.body.map((t: { number: number }) => t.number)).toEqual([1, 3]);
     });
 
-    it('lets only editors resolve and reopen threads', async () => {
+    it('lets only editors change thread status manually', async () => {
         const { editor, base, viewer } = await createSharedMockup();
         const alice = await viewer('Alice');
         const id = crypto.randomUUID();
@@ -103,6 +136,9 @@ describe('threads', () => {
 
         const resolved = await editor.patch(`${base}/threads/${id}`, { status: 'resolved' });
         expect(resolved.body).toMatchObject({ status: 'resolved', resolvedAt: expect.any(String) });
+        expect((await alice.client.patch(`${base}/threads/${id}`, { status: 'open' })).status).toBe(
+            403,
+        );
         const reopened = await editor.patch(`${base}/threads/${id}`, { status: 'open' });
         expect(reopened.body).toMatchObject({ status: 'open', resolvedAt: null });
     });
@@ -144,6 +180,68 @@ describe('comments', () => {
             id: expect.any(String),
             displayName: 'Eddie',
         });
+    });
+
+    it('publishes the new viewer reply and the reopened thread together, only once', async () => {
+        const { t, editor, base, alice, bob, threadId } = await threadWithReply();
+        const path = `${base}/threads/${threadId}`;
+        const resolved = await editor.patch(path, { status: 'resolved' });
+        const reply = { id: crypto.randomUUID(), body: 'Still too small' };
+        const { reader, next } = await openStream(t, `${base}/events`, alice.key);
+        try {
+            await next(); // presence
+            const posted = await bob.client.post(`${path}/comments`, reply);
+            expect(posted.status).toBe(201);
+            expect(posted.body).toEqual({
+                ...resolved.body,
+                status: 'open',
+                resolvedAt: null,
+                comments: [
+                    ...resolved.body.comments,
+                    {
+                        ...reply,
+                        threadId,
+                        author: bob.viewer,
+                        createdAt: expect.any(String),
+                        editedAt: null,
+                        deleted: false,
+                    },
+                ],
+            });
+            expect(findThread(t.db, threadId)).toMatchObject({
+                resolvedBy: null,
+                resolvedAt: null,
+            });
+            expect(await next()).toEqual({ type: 'thread', thread: posted.body });
+
+            const closed = await editor.patch(path, { status: 'resolved' });
+            expect(await next()).toEqual({ type: 'thread', thread: closed.body });
+            // A retry after a lost response must respect the later resolution.
+            const retry = await bob.client.post(`${path}/comments`, reply);
+            expect(retry.status).toBe(200);
+            expect(retry.body).toEqual(closed.body);
+            expect((await alice.client.get(`${base}/threads`)).body).toEqual([closed.body]);
+            // The next event is the editor's manual reopening.
+            const reopened = await editor.patch(path, { status: 'open' });
+            expect(await next()).toEqual({ type: 'thread', thread: reopened.body });
+        } finally {
+            await reader.cancel();
+        }
+    });
+
+    it('keeps the original resolution through editor replies and viewer edits', async () => {
+        const { editor, base, bob, threadId, replyId } = await threadWithReply();
+        const path = `${base}/threads/${threadId}`;
+        const resolved = await editor.patch(path, { status: 'resolved' });
+        const resolution = { status: 'resolved', resolvedAt: resolved.body.resolvedAt };
+        const note = { id: crypto.randomUUID(), body: 'Fixed in the next version' };
+        const posted = await editor.post(`${path}/comments`, note);
+        expect(posted.status).toBe(201);
+        expect(posted.body).toMatchObject(resolution);
+        expect(posted.body.comments.at(-1)).toMatchObject(note);
+        const edited = await bob.client.patch(`${base}/comments/${replyId}`, { body: 'Agreed!' });
+        expect(edited.body).toMatchObject(resolution);
+        expect(edited.body.comments[1].body).toBe('Agreed!');
     });
 
     it('lets authors edit their own comments only', async () => {
@@ -195,6 +293,7 @@ describe('comments', () => {
 
     it('keeps archived mockups readable but closed to everyone, editors included', async () => {
         const { editor, mockup, base, alice, threadId } = await threadWithReply();
+        const resolved = await editor.patch(`${base}/threads/${threadId}`, { status: 'resolved' });
         await editor.patch(`/api/mockups/${mockup.id}`, { archived: true });
         const reply = { id: crypto.randomUUID(), body: 'Late' };
         for (const client of [alice.client, editor]) {
@@ -204,12 +303,11 @@ describe('comments', () => {
             });
         }
         const threads = await alice.client.get(`${base}/threads`);
-        expect(threads.body.map((t: { id: string }) => t.id)).toEqual([threadId]);
+        expect(threads.body).toEqual([resolved.body]);
 
         await editor.patch(`/api/mockups/${mockup.id}`, { archived: false });
-        expect(
-            (await alice.client.post(`${base}/threads/${threadId}/comments`, reply)).status,
-        ).toBe(201);
+        const posted = await alice.client.post(`${base}/threads/${threadId}/comments`, reply);
+        expect(posted).toMatchObject({ status: 201, body: { status: 'open', resolvedAt: null } });
     });
 });
 
@@ -330,11 +428,13 @@ describe('versions', () => {
         expect((await alice.client.get(`${base}/threads`)).body).toEqual([]);
         alice.client.header('x-loupe-version', '7');
         expect((await alice.client.get(`${base}/threads`)).status).toBe(404);
-        alice.client.header('x-loupe-version', 'latest');
-        expect(await alice.client.get(`${base}/threads`)).toMatchObject({
-            status: 400,
-            body: { error: 'invalid_request', message: 'Invalid x-loupe-version header.' },
-        });
+        for (const invalid of ['latest', '0', '01', '9007199254740992']) {
+            alice.client.header('x-loupe-version', invalid);
+            expect(await alice.client.get(`${base}/threads`)).toMatchObject({
+                status: 400,
+                body: { error: 'invalid_request', message: 'Invalid x-loupe-version header.' },
+            });
+        }
     });
 });
 

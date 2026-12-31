@@ -1,18 +1,17 @@
 import { IconFolder, IconPlus } from '@tabler/icons-preact';
 import { useState } from 'preact/hooks';
 import { useLocation } from 'preact-iso';
-import type { Project } from '../../shared/api/projects.ts';
+import { type Project, projectsSchema } from '../../shared/api/projects.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { Avatar } from '../components/Avatar.tsx';
 import { AwaitingBadge } from '../components/AwaitingBadge.tsx';
 import { ProjectDialog } from '../components/ProjectDialog.tsx';
 import { ProjectMenu } from '../components/ProjectMenu.tsx';
 import { ThreadCounts } from '../components/ThreadCounts.tsx';
-import { api } from '../lib/api.ts';
 import { useAction } from '../lib/form.ts';
 import { formatRelative } from '../lib/format.ts';
 import { deleteProject } from '../lib/projects.ts';
-import { useResource } from '../lib/resource.ts';
+import { useApiResource } from '../lib/resource.ts';
 import { signedInUser } from '../lib/session.ts';
 import { ownerFromQuery, resolveWorkspace, useWorkspaceOwners } from '../lib/workspaces.ts';
 import { Button } from '../ui/Button.tsx';
@@ -96,10 +95,9 @@ export function HomePage() {
     const { query, route } = useLocation();
     const user = signedInUser();
     const accounts = useWorkspaceOwners(user.role === 'admin');
-    const resource = useResource('/projects', api.get<Project[]>);
+    const resource = useApiResource('/projects', projectsSchema);
     const projects = resource.status === 'ready' ? resource.data : undefined;
-    const [creating, setCreating] = useState(false);
-    const [editing, setEditing] = useState<Project>();
+    const [dialog, setDialog] = useState<'new' | Project>();
     // Deletions from the rows.
     const change = useAction();
 
@@ -127,7 +125,7 @@ export function HomePage() {
                     title="Projects"
                     actions={
                         someoneElses ? null : (
-                            <Button onClick={() => setCreating(true)}>
+                            <Button onClick={() => setDialog('new')}>
                                 <IconPlus size={ICON.md} />
                                 New project
                             </Button>
@@ -151,27 +149,22 @@ export function HomePage() {
                                 project={project}
                                 columns={columns}
                                 disabled={change.pending}
-                                onEdit={() => setEditing(project)}
+                                onEdit={() => setDialog(project)}
                                 onDelete={() => removeProject(project)}
                             />
                         ))}
                     </ItemList>
                 ) : null}
             </div>
-            {creating ? (
+            {dialog ? (
                 <ProjectDialog
-                    onSaved={(project) => route(`/projects/${project.id}`)}
-                    onClose={() => setCreating(false)}
-                />
-            ) : null}
-            {editing ? (
-                <ProjectDialog
-                    project={editing}
+                    project={dialog === 'new' ? undefined : dialog}
                     onSaved={(project) => {
-                        replaceProject(project);
-                        setEditing(undefined);
+                        if (dialog === 'new') route(`/projects/${project.id}`);
+                        else replaceProject(project);
+                        setDialog(undefined);
                     }}
-                    onClose={() => setEditing(undefined)}
+                    onClose={() => setDialog(undefined)}
                 />
             ) : null}
         </AppShell>

@@ -1,9 +1,10 @@
-import type {
-    AccountLink,
-    AccountTokenInfo,
-    AdminUser,
-    Role,
-    User,
+import {
+    type AccountLink,
+    type AccountTokenInfo,
+    type AdminUser,
+    INVITE_HOURS,
+    type Role,
+    type User,
 } from '../../shared/api/auth.ts';
 import type { Config } from '../config.ts';
 import {
@@ -30,7 +31,7 @@ import { hashPassword, randomToken, sha256, verifyPassword } from './crypto.ts';
 const HOUR = 60 * 60 * 1000;
 const TOKEN_TTL: Record<AccountTokenRow['kind'], number> = {
     setup: 24 * HOUR,
-    invite: 48 * HOUR,
+    invite: INVITE_HOURS * HOUR,
     reset: 24 * HOUR,
 };
 

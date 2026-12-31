@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { PinAnchor } from '../../shared/anchor.ts';
+import { ROLES } from '../../shared/api/auth.ts';
+import { THREAD_KINDS, THREAD_STATUSES } from '../../shared/api/reviews.ts';
 
 const id = () => text('id').primaryKey();
 const createdAt = () =>
@@ -14,7 +16,7 @@ export const users = sqliteTable('users', {
     username: text('username').notNull().unique(),
     displayName: text('display_name').notNull(),
     passwordHash: text('password_hash').notNull(),
-    role: text('role', { enum: ['admin', 'editor'] }).notNull(),
+    role: text('role', { enum: ROLES }).notNull(),
     createdAt: createdAt(),
     disabledAt: timestamp('disabled_at'),
 });
@@ -38,7 +40,7 @@ export const accountTokens = sqliteTable('account_tokens', {
     tokenHash: text('token_hash').notNull().unique(),
     kind: text('kind', { enum: ['setup', 'invite', 'reset'] }).notNull(),
     // Role granted by an invite or setup token.
-    role: text('role', { enum: ['admin', 'editor'] }),
+    role: text('role', { enum: ROLES }),
     // Target account of a reset token.
     userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
     // The admin who created an invite, whose invites end with their admin role.
@@ -119,6 +121,13 @@ export const viewers = sqliteTable(
     (t) => [index('viewers_mockup_idx').on(t.mockupId)],
 );
 
+const authorColumns = () => ({
+    authorViewerId: text('author_viewer_id').references(() => viewers.id, {
+        onDelete: 'cascade',
+    }),
+    authorUserId: text('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+});
+
 export const threads = sqliteTable(
     'threads',
     {
@@ -126,25 +135,34 @@ export const threads = sqliteTable(
         versionId: text('version_id')
             .notNull()
             .references(() => mockupVersions.id, { onDelete: 'cascade' }),
-        kind: text('kind', { enum: ['pin', 'general'] }).notNull(),
+        kind: text('kind', { enum: THREAD_KINDS }).notNull(),
         // Pins only: 1, 2, 3… per version, never reused, so "pin 3" keeps meaning the same pin.
         number: integer('number'),
         anchor: text('anchor', { mode: 'json' }).$type<PinAnchor>(),
-        status: text('status', { enum: ['open', 'resolved'] })
-            .notNull()
-            .default('open'),
+        status: text('status', { enum: THREAD_STATUSES }).notNull().default('open'),
         resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
         resolvedAt: timestamp('resolved_at'),
-        authorViewerId: text('author_viewer_id').references(() => viewers.id, {
-            onDelete: 'cascade',
-        }),
-        authorUserId: text('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+        ...authorColumns(),
         createdAt: createdAt(),
     },
     (t) => [
         index('threads_version_idx').on(t.versionId),
         uniqueIndex('threads_number_idx').on(t.versionId, t.number),
     ],
+);
+
+// Keep just enough to recognize a retried creation after the last comment was removed.
+export const deletedThreads = sqliteTable(
+    'deleted_threads',
+    {
+        id: id(),
+        versionId: text('version_id')
+            .notNull()
+            .references(() => mockupVersions.id, { onDelete: 'cascade' }),
+        firstCommentId: text('first_comment_id').notNull(),
+        ...authorColumns(),
+    },
+    (t) => [index('deleted_threads_version_idx').on(t.versionId)],
 );
 
 export const comments = sqliteTable(
@@ -154,10 +172,7 @@ export const comments = sqliteTable(
         threadId: text('thread_id')
             .notNull()
             .references(() => threads.id, { onDelete: 'cascade' }),
-        authorViewerId: text('author_viewer_id').references(() => viewers.id, {
-            onDelete: 'cascade',
-        }),
-        authorUserId: text('author_user_id').references(() => users.id, { onDelete: 'set null' }),
+        ...authorColumns(),
         body: text('body').notNull(),
         createdAt: createdAt(),
         editedAt: timestamp('edited_at'),

@@ -171,6 +171,15 @@ describe('mockups', () => {
         expect(res).toMatchObject({ status: 400, body: { error: 'not_html' } });
     });
 
+    it('accepts files larger than the JSON limit for both multipart routes', async () => {
+        const html = `<html><body>${'x'.repeat(64 * 1024)}</body></html>`;
+        const { mockup, uploadVersion } = await createSharedMockup(htmlFile(html, 'first.html'));
+        expect(mockup.version).toMatchObject({ number: 1, sizeBytes: html.length });
+        const next = await uploadVersion(html.replace('x', 'y'));
+        expect(next.version).toMatchObject({ number: 2, sizeBytes: html.length });
+        expect(next.shareUrl).toBe(mockup.shareUrl);
+    });
+
     it('rejects files over the upload limit', async () => {
         const { editor, project } = await editorWithMockup();
         const big = `<html><body>${'x'.repeat(1024 * 1024)}</body></html>`;
@@ -179,6 +188,23 @@ describe('mockups', () => {
             htmlFile(big, 'checkout.html'),
         );
         expect(res).toMatchObject({ status: 413, body: { error: 'file_too_large' } });
+    });
+
+    it('accepts a name from API clients on the first upload without renaming the file', async () => {
+        const { editor, project } = await editorWithMockup();
+        const form = checkoutFile();
+        form.set('name', '  Payment form  ');
+        const response = await editor.post(`/api/projects/${project.id}/mockups`, form);
+        expect(response).toMatchObject({
+            status: 201,
+            body: {
+                name: 'Payment form',
+                version: { number: 1, originalFilename: 'checkout.html' },
+            },
+        });
+        expect((await editor.get(`/api/mockups/${response.body.id}`)).body).toMatchObject(
+            response.body,
+        );
     });
 
     it('keeps the first 255 characters of a file name', async () => {
@@ -369,12 +395,93 @@ describe('share links', () => {
 });
 
 describe('mockup versions', () => {
+    const stale = {
+        status: 409,
+        body: {
+            error: 'stale_upload',
+            message: 'The version or its feedback changed. Review it before uploading.',
+        },
+    };
+
+    it('requires valid version and feedback fields even on an empty version', async () => {
+        const { t, editor, mockup, versionForm } = await editorWithMockup();
+        const url = `/api/mockups/${mockup.id}/versions`;
+        const invalid = {
+            status: 400,
+            body: {
+                error: 'invalid_request',
+                message: 'Reload the mockup before uploading a new version.',
+            },
+        };
+        const file = () => htmlFile('<html>Second</html>', 'second.html');
+        expect(await editor.post(url, file())).toMatchObject(invalid);
+        for (const [field, value] of Object.entries({
+            expectedVersion: '0',
+            expectedThreads: '-1',
+            expectedLastCommentId: 'invalid',
+        })) {
+            const form = await versionForm(file());
+            form.set(field, value);
+            expect(await editor.post(url, form)).toMatchObject(invalid);
+        }
+        expect(readdirSync(path.join(t.config.dataDir, 'mockups'))).toHaveLength(1);
+    });
+
+    it('publishes only one of two simultaneous uploads based on the same empty version', async () => {
+        const { t, editor, admin, mockup, versionForm } = await editorWithMockup();
+        const url = `/api/mockups/${mockup.id}`;
+        const a = await versionForm(htmlFile('<html>From A</html>', 'a.html'));
+        const b = await versionForm(htmlFile('<html>From B</html>', 'b.html'));
+        const results = await Promise.all([
+            editor.post(`${url}/versions`, a),
+            admin.post(`${url}/versions`, b),
+        ]);
+        expect(results).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ status: 201 }),
+                expect.objectContaining(stale),
+            ]),
+        );
+        expect((await editor.get(url)).body.version.number).toBe(2);
+        expect((await editor.get(`${url}/versions`)).body).toEqual([mockup.version]);
+        expect(readdirSync(path.join(t.config.dataDir, 'mockups'))).toHaveLength(2);
+    });
+
+    it('rejects new threads and replies and checks the thread count even when the last comment stays', async () => {
+        const { t, editor, base, mockup, versionForm, viewer } = await editorWithMockup();
+        const { client } = await viewer();
+        const url = `/api/mockups/${mockup.id}/versions`;
+        const prepare = () => versionForm(htmlFile('<html>Second</html>', 'second.html'));
+        const empty = await prepare();
+        const first = newThread('First');
+        const second = newThread('Second');
+        await client.post(`${base}/threads`, first);
+        expect(await editor.post(url, empty)).toMatchObject(stale);
+        await client.post(`${base}/threads`, second);
+        await editor.patch(`${base}/threads/${first.id}`, { status: 'resolved' });
+        const beforeReply = await prepare();
+        const reply = { id: crypto.randomUUID(), body: 'More feedback' };
+        await client.post(`${base}/threads/${second.id}/comments`, reply);
+        expect(await editor.post(url, beforeReply)).toMatchObject(stale);
+        const both = await prepare();
+        expect(both.get('expectedThreads')).toBe('2');
+        expect(both.get('expectedLastCommentId')).toBe(reply.id);
+        await client.delete(`${base}/comments/${first.comment.id}`);
+        expect(await editor.post(url, both)).toMatchObject(stale);
+        expect((await editor.get(url)).body).toEqual([]);
+        expect((await client.get(`${base}/threads`)).body).toMatchObject([
+            { id: second.id, comments: [second.comment, reply] },
+        ]);
+        expect(readdirSync(path.join(t.config.dataDir, 'mockups'))).toHaveLength(1);
+        expect(await editor.post(url, await prepare())).toMatchObject({ status: 201 });
+    });
+
     it('serves a new version on the same link', async () => {
-        const { t, editor, project, mockup } = await editorWithMockup();
+        const { t, editor, project, mockup, versionForm } = await editorWithMockup();
         const next = '<!doctype html><button>Pay now</button>';
         const res = await editor.post(
             `/api/mockups/${mockup.id}/versions`,
-            htmlFile(next, 'checkout-v2.html'),
+            await versionForm(htmlFile(next, 'checkout-v2.html')),
         );
         expect(res.status).toBe(201);
         expect(res.body).toEqual({
@@ -432,7 +539,7 @@ describe('mockup versions', () => {
     });
 
     it('checks the file and who uploads it', async () => {
-        const { t, admin, editor, mockup } = await editorWithMockup();
+        const { t, admin, editor, mockup, versionForm } = await editorWithMockup();
         const url = `/api/mockups/${mockup.id}/versions`;
         expect(await editor.post(url, htmlFile('just some text', 'notes.html'))).toMatchObject({
             status: 400,
@@ -446,7 +553,7 @@ describe('mockup versions', () => {
         const { editor: other } = await inviteEditor(t, admin, 'fran');
         expect((await other.post(url, checkoutFile())).status).toBe(404);
         expect((await t.client().post(url, checkoutFile())).status).toBe(401);
-        expect(await editor.post(url, checkoutFile())).toMatchObject({
+        expect(await editor.post(url, await versionForm(checkoutFile()))).toMatchObject({
             status: 409,
             body: {
                 error: 'same_file',
@@ -579,7 +686,10 @@ describe('mockup feedback', () => {
         ) => client.post(`${base}/threads/${threadId}/comments`, { id, body });
 
         const { client: alice } = await viewer('Alice');
-        const pin = await alice.post(`${base}/threads`, newThread('Larger buttons'));
+        const pin = await alice.post(
+            `${base}/threads`,
+            newThread('Larger buttons', { anchor: PIN_ANCHOR }),
+        );
         const question = await editor.post(`${base}/threads`, newThread('Is the menu clear?'));
         expect(await awaiting()).toBe(1);
 
@@ -602,6 +712,16 @@ describe('mockup feedback', () => {
 
         await editor.patch(`${base}/threads/${pin.body.id}`, { status: 'resolved' });
         expect(await awaiting()).toBe(0);
+
+        await reply(editor, pin.body.id, 'Shipped');
+        expect(await awaiting()).toBe(0);
+        await reply(alice, pin.body.id, 'Still small on mobile');
+        expect(await awaiting()).toBe(1);
+        const reopened = { openThreads: 2, resolvedThreads: 0, awaitingThreads: 1 };
+        expect((await editor.get(`/api/projects/${project.id}`)).body.activity).toEqual(reopened);
+        expect((await editor.get(`/api/mockups/${mockup.id}`)).body.activity).toMatchObject(
+            reopened,
+        );
     });
 
     it('lists viewers to the editors of the mockup only', async () => {

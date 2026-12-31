@@ -42,7 +42,14 @@ export const TEXT = {
     secondary: 'text-sm text-stone-600',
     /** Details around content: dates, counts, file names, usernames. */
     meta: 'text-xs text-stone-500',
+    /** Names and pin numbers on their author's color. */
+    marker: 'font-medium text-white',
+    /** Compact status or recovery warning beside a control. */
+    warning: 'text-xs text-amber-800',
 };
+
+/** Full-width warning above a document. */
+export const WARNING_BANNER_CLASS = `shrink-0 px-4 py-2 text-center text-sm ${TONES.warning}`;
 
 // Hover and open (menu triggers) tint of ghost controls; visible on white and on the page.
 const GHOST_TINT = 'hover:bg-stone-200/70 aria-expanded:bg-stone-200/70';
@@ -72,6 +79,7 @@ export function buttonClass(variant: ButtonVariant = 'primary', size: ButtonSize
 }
 
 const ICON_BUTTON_VARIANTS = {
+    inverse: 'rounded-md text-white hover:bg-stone-700',
     ghost: `rounded-md text-stone-500 hover:text-stone-900 aria-expanded:text-stone-900 ${GHOST_TINT}`,
     primary: 'rounded-md bg-stone-900 text-white hover:bg-stone-700',
     // Around an avatar, which would hide a background: a halo.

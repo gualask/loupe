@@ -1,6 +1,7 @@
 import { and, count, eq, isNull } from 'drizzle-orm';
 import type { Db } from './client.ts';
 import { comments, threads } from './schema.ts';
+import { deleteEmptyThread } from './threads.ts';
 
 export function findComment(db: Db, id: string) {
     return db
@@ -45,7 +46,7 @@ export function deleteComment(db: Db, id: string, threadId: string) {
                 .where(and(eq(comments.threadId, threadId), isNull(comments.deletedAt)))
                 .get()?.n ?? 0;
         if (remaining) return false;
-        tx.delete(threads).where(eq(threads.id, threadId)).run();
+        deleteEmptyThread(tx, threadId);
         return true;
     });
 }

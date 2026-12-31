@@ -1,21 +1,36 @@
 import { z } from 'zod';
+import { webUrlSchema } from './http.ts';
 import { updateSchema } from './update.ts';
 
-const roleSchema = z.enum(['admin', 'editor']);
+export const ROLES = ['admin', 'editor'] as const;
+export const roleSchema = z.enum(ROLES);
 export type Role = z.infer<typeof roleSchema>;
+
+export const INVITE_HOURS = 48;
+export const ACCOUNT_NAME_MAX_LENGTH = 64;
+export const PASSWORD_MIN_LENGTH = 10;
+const USERNAME_MIN = 3;
+const USERNAME_MAX = 32;
+// HTML 'pattern' anchors the expression itself. Escape the dash for Unicode sets.
+export const USERNAME_PATTERN = String.raw`[A-Za-z0-9._\-]{${USERNAME_MIN},${USERNAME_MAX}}`;
+export const USERNAME_HINT = `${USERNAME_MIN}–${USERNAME_MAX} characters: letters, digits, dot, dash or underscore`;
 
 const usernameSchema = z
     .string()
     .trim()
     .toLowerCase()
-    .regex(/^[a-z0-9._-]{3,32}$/, '3–32 characters: letters, digits, dot, dash or underscore');
+    .regex(new RegExp(`^${USERNAME_PATTERN}$`), USERNAME_HINT);
 
 const passwordSchema = z
     .string()
-    .min(10, 'At least 10 characters')
+    .min(PASSWORD_MIN_LENGTH, `At least ${PASSWORD_MIN_LENGTH} characters`)
     .max(200, 'At most 200 characters');
 
-const displayNameSchema = z.string().trim().min(1, 'Required').max(64, 'At most 64 characters');
+const displayNameSchema = z
+    .string()
+    .trim()
+    .min(1, 'Required')
+    .max(ACCOUNT_NAME_MAX_LENGTH, `At most ${ACCOUNT_NAME_MAX_LENGTH} characters`);
 
 export const loginRequestSchema = z.object({
     username: usernameSchema,
@@ -36,19 +51,28 @@ export const inviteRequestSchema = z.object({ role: roleSchema });
 
 export const updateUserRequestSchema = updateSchema({ role: roleSchema, disabled: z.boolean() });
 
-export type User = {
-    id: string;
-    username: string;
-    displayName: string;
-    role: Role;
-};
+export const userSchema = z.object({
+    id: z.string().min(1),
+    username: z.string().min(1),
+    displayName: z.string().min(1),
+    role: roleSchema,
+});
+export type User = z.infer<typeof userSchema>;
 
-export type AdminUser = User & { createdAt: string; disabled: boolean };
+export const adminUserSchema = userSchema.extend({
+    createdAt: z.iso.datetime(),
+    disabled: z.boolean(),
+});
+export type AdminUser = z.infer<typeof adminUserSchema>;
+export const adminUsersSchema = adminUserSchema.array();
 
 /** What a single-use account link is for, returned before the form is submitted. */
-export type AccountTokenInfo =
-    | { kind: 'setup'; role: 'admin' }
-    | { kind: 'invite'; role: Role }
-    | { kind: 'reset'; username: string };
+export const accountTokenInfoSchema = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('setup'), role: z.literal('admin') }),
+    z.object({ kind: z.literal('invite'), role: roleSchema }),
+    z.object({ kind: z.literal('reset'), username: z.string().min(1) }),
+]);
+export type AccountTokenInfo = z.infer<typeof accountTokenInfoSchema>;
 
-export type AccountLink = { url: string; expiresAt: string };
+export const accountLinkSchema = z.object({ url: webUrlSchema, expiresAt: z.iso.datetime() });
+export type AccountLink = z.infer<typeof accountLinkSchema>;

@@ -1,6 +1,9 @@
-import { and, desc, eq, max, ne } from 'drizzle-orm';
+import { and, count, desc, eq, ne } from 'drizzle-orm';
+import type { VersionUpload } from '../../shared/api/projects.ts';
+import { nextVersionNumber } from '../../shared/api/versions.ts';
 import type { Db } from './client.ts';
-import { mockups, mockupVersions, projects } from './schema.ts';
+import { mockups, mockupVersions, projects, threads } from './schema.ts';
+import { lastCommentId } from './threads.ts';
 
 export type MockupRow = typeof mockups.$inferSelect;
 export type MockupVersionRow = typeof mockupVersions.$inferSelect;
@@ -115,12 +118,13 @@ export function deleteEarlierVersion(db: Db, mockupId: string, number: number) {
 }
 
 /**
- * Adds a version after the latest one and makes it current. Adds nothing to an archived mockup,
- * nor when the file is the current version's: uploading it again would only hide its threads.
+ * Check what the editor agreed to hide in the transaction that publishes the file. The
+ * current version or its feedback may have changed during confirmation or file transfer.
  */
 export function insertVersion(
     db: Db,
     mockupId: string,
+    confirmation: VersionUpload,
     version: Pick<
         MockupVersionRow,
         'sha256' | 'sizeBytes' | 'originalFilename' | 'externalRefs' | 'uploadedBy'
@@ -128,30 +132,52 @@ export function insertVersion(
 ) {
     const versionId = crypto.randomUUID();
     return db.transaction((tx) => {
-        const current = tx
-            .select({ sha256: mockupVersions.sha256, archivedAt: mockups.archivedAt })
-            .from(mockups)
-            .innerJoin(mockupVersions, eq(mockupVersions.id, mockups.currentVersionId))
-            .where(eq(mockups.id, mockupId))
-            .get();
-        // Checked here too, as the mockup may be archived while the file uploads.
-        if (current?.archivedAt) return 'archived';
-        if (current?.sha256 === version.sha256) return 'same_file';
-        const latest =
-            tx
-                .select({ n: max(mockupVersions.number) })
-                .from(mockupVersions)
-                .where(eq(mockupVersions.mockupId, mockupId))
-                .get()?.n ?? 0;
+        const current = currentVersion(tx, mockupId);
+        if (!current) return 'not_found';
+        if (current.archivedAt) return 'archived';
+        if (current.number !== confirmation.expectedVersion) return 'stale_upload';
+        if (!feedbackMatches(tx, current.id, confirmation)) return 'stale_upload';
+        if (current.sha256 === version.sha256) return 'same_file';
         tx.insert(mockupVersions)
-            .values({ id: versionId, mockupId, number: latest + 1, ...version })
+            .values({
+                id: versionId,
+                mockupId,
+                number: nextVersionNumber(current.number),
+                ...version,
+            })
             .run();
         tx.update(mockups)
             .set({ currentVersionId: versionId })
             .where(eq(mockups.id, mockupId))
             .run();
-        return 'added';
+        return { previousVersionId: current.id };
     });
+}
+
+function currentVersion(tx: Pick<Db, 'select'>, mockupId: string) {
+    return tx
+        .select({
+            id: mockupVersions.id,
+            number: mockupVersions.number,
+            sha256: mockupVersions.sha256,
+            archivedAt: mockups.archivedAt,
+        })
+        .from(mockups)
+        .innerJoin(mockupVersions, eq(mockupVersions.id, mockups.currentVersionId))
+        .where(eq(mockups.id, mockupId))
+        .get();
+}
+
+function feedbackMatches(tx: Pick<Db, 'select'>, versionId: string, confirmation: VersionUpload) {
+    const total = tx
+        .select({ n: count() })
+        .from(threads)
+        .where(eq(threads.versionId, versionId))
+        .get();
+    return (
+        total?.n === confirmation.expectedThreads &&
+        lastCommentId(tx, versionId) === confirmation.expectedLastCommentId
+    );
 }
 
 export function updateMockup(

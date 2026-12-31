@@ -1,4 +1,5 @@
 import { LocationProvider, Route, Router } from 'preact-iso';
+import { sharePath } from '../shared/api/paths.ts';
 import { RequireUser } from './components/RequireUser.tsx';
 import { AccountLinkPage } from './pages/AccountLinkPage.tsx';
 import { AdminUsersPage } from './pages/AdminUsersPage.tsx';
@@ -43,7 +44,7 @@ export function App() {
                 <Route path="/projects/:id" component={Project} />
                 <Route path="/mockups/:id" component={Mockup} />
                 <Route path="/admin/users" component={AdminUsers} />
-                <Route path="/s/:token" component={ViewerPage} />
+                <Route path={sharePath(':token')} component={ViewerPage} />
                 <Route path="/login" component={LoginPage} />
                 <Route path="/setup/:token" component={AccountLinkPage} />
                 <Route path="/invite/:token" component={AccountLinkPage} />

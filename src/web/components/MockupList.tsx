@@ -170,7 +170,7 @@ export function MockupList({ mockups, ...actions }: RowActions & { mockups: Mock
                         type="button"
                         aria-expanded={showArchived}
                         onClick={() => setShowArchived((shown) => !shown)}
-                        class="-ml-1 flex w-fit items-center gap-1 rounded-md px-1 py-0.5 font-medium text-sm text-stone-600 hover:text-stone-900"
+                        class={`-ml-1 flex w-fit items-center gap-1 rounded-md px-1 py-0.5 font-medium ${TEXT.secondary} hover:text-stone-900`}
                     >
                         <IconChevronRight
                             size={ICON.md}

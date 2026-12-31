@@ -1,11 +1,14 @@
 import { IconMessage, IconX } from '@tabler/icons-preact';
-import { awaitsReply, type Thread } from '../../shared/api/reviews.ts';
+import { awaitsReply, sameAuthor, type Thread } from '../../shared/api/reviews.ts';
 import { authorColor } from '../lib/colors.ts';
 import { formatRelative, plural } from '../lib/format.ts';
+import { Badge } from '../ui/Badge.tsx';
 import { IconButton } from '../ui/IconButton.tsx';
+import { LoadFailed, Spinner } from '../ui/LoadStatus.tsx';
 import { Segmented } from '../ui/Segmented.tsx';
-import { ICON, ROW_HOVER_CLASS } from '../ui/styles.ts';
+import { ICON, ROW_HOVER_CLASS, TEXT } from '../ui/styles.ts';
 import type { ThreadFilter } from './filters.ts';
+import type { LoadState } from './session/changes.ts';
 
 const FILTERS: { value: ThreadFilter; label: string }[] = [
     { value: 'open', label: 'Open' },
@@ -13,6 +16,35 @@ const FILTERS: { value: ThreadFilter; label: string }[] = [
     { value: 'resolved', label: 'Resolved' },
     { value: 'all', label: 'All' },
 ];
+
+function ThreadStatus({
+    thread,
+    replies,
+    orphaned,
+    awaiting,
+}: {
+    thread: Thread;
+    replies: number;
+    orphaned: boolean;
+    awaiting: boolean;
+}) {
+    return (
+        <span class={`mt-1 flex flex-wrap items-center gap-2 empty:hidden ${TEXT.meta}`}>
+            {awaiting ? (
+                <Badge tone="warning" title="The latest comment is a reviewer's">
+                    Awaiting reply
+                </Badge>
+            ) : null}
+            {replies > 0 ? <span>{plural(replies, 'reply', 'replies')}</span> : null}
+            {thread.status === 'resolved' ? <Badge tone="good">Resolved</Badge> : null}
+            {orphaned ? (
+                <Badge tone="warning" title="Its element is no longer found">
+                    Orphaned
+                </Badge>
+            ) : null}
+        </span>
+    );
+}
 
 function ThreadItem({
     thread,
@@ -29,8 +61,10 @@ function ThreadItem({
     active: boolean;
     onSelect: () => void;
 }) {
-    const first = thread.comments.find((c) => !c.deleted);
-    const replies = thread.comments.filter((c) => !c.deleted).length - 1;
+    const visible = thread.comments.filter((comment) => !comment.deleted);
+    const first = visible[0];
+    if (!first) return null;
+    const replies = visible.length - 1;
     return (
         <li>
             <button
@@ -39,38 +73,35 @@ function ThreadItem({
                 class={`flex w-full gap-3 px-4 py-3 text-left ${active ? 'bg-stone-100' : ROW_HOVER_CLASS}`}
             >
                 <span
-                    class={`grid size-6 shrink-0 place-items-center rounded-full font-semibold text-white text-xs ${thread.status === 'resolved' ? 'opacity-50' : ''}`}
+                    class={`grid size-6 shrink-0 place-items-center rounded-full text-xs ${TEXT.marker} ${thread.status === 'resolved' ? 'opacity-50' : ''}`}
                     style={{ background: authorColor(thread.author) }}
                 >
                     {thread.kind === 'pin' ? label : <IconMessage size={ICON.sm} />}
                 </span>
                 <span class="min-w-0 flex-1">
                     <span class="flex items-baseline gap-2 text-sm">
-                        <span class="truncate font-medium">{thread.author.displayName}</span>
-                        <span class="shrink-0 text-stone-500 text-xs">
-                            {formatRelative(thread.createdAt)}
+                        <span class="truncate font-medium" title={first.author.displayName}>
+                            {first.author.displayName}
                         </span>
+                        <time class={`shrink-0 ${TEXT.meta}`} dateTime={first.createdAt}>
+                            {formatRelative(first.createdAt)}
+                        </time>
                     </span>
-                    <span class="line-clamp-2 text-sm text-stone-600">{first?.body}</span>
-                    <span class="mt-1 flex gap-2 text-stone-500 text-xs empty:hidden">
-                        {markAwaiting && awaitsReply(thread) ? (
-                            <span
-                                class="font-medium text-amber-700"
-                                title="The latest comment is a reviewer's"
-                            >
-                                Awaiting reply
-                            </span>
-                        ) : null}
-                        {replies > 0 ? <span>{plural(replies, 'reply', 'replies')}</span> : null}
-                        {thread.status === 'resolved' ? (
-                            <span class="text-emerald-700">Resolved</span>
-                        ) : null}
-                        {orphaned ? (
-                            <span class="text-amber-700" title="Its element is no longer found">
-                                Orphaned
-                            </span>
-                        ) : null}
-                    </span>
+                    <span class={`line-clamp-2 ${TEXT.secondary}`}>{first.body}</span>
+                    {!sameAuthor(first.author, thread.author) ? (
+                        <span
+                            class={`mt-1 block truncate ${TEXT.meta}`}
+                            title={thread.author.displayName}
+                        >
+                            Started by {thread.author.displayName}
+                        </span>
+                    ) : null}
+                    <ThreadStatus
+                        thread={thread}
+                        replies={replies}
+                        orphaned={orphaned}
+                        awaiting={markAwaiting && awaitsReply(thread)}
+                    />
                 </span>
             </button>
         </li>
@@ -80,6 +111,8 @@ function ThreadItem({
 /** Side panel listing the threads that match the current filter. */
 export function ThreadPanel({
     threads,
+    loadState,
+    onRetry,
     labels,
     orphaned,
     filter,
@@ -92,6 +125,8 @@ export function ThreadPanel({
     onSelect,
 }: {
     threads: Thread[];
+    loadState: LoadState;
+    onRetry: () => void;
     labels: Map<string, string>;
     orphaned: Set<string>;
     filter: ThreadFilter;
@@ -119,12 +154,23 @@ export function ThreadPanel({
             </div>
             {viewerName ? (
                 <div class="flex items-center gap-2 border-stone-100 border-b bg-stone-50 py-1.5 pr-2 pl-4 text-sm">
-                    Comments by <span class="font-medium">{viewerName}</span>
+                    <span class="truncate" title={viewerName}>
+                        Threads started by <span class="font-medium">{viewerName}</span>
+                    </span>
                     <span class="ml-auto">
                         <IconButton label="Show everyone's comments" onClick={onClearViewer}>
                             <IconX size={ICON.sm} />
                         </IconButton>
                     </span>
+                </div>
+            ) : null}
+            {loadState !== 'ready' ? (
+                <div class="p-4 empty:hidden">
+                    {loadState === 'loading' ? (
+                        <Spinner />
+                    ) : (
+                        <LoadFailed message="Could not load all comments." onRetry={onRetry} />
+                    )}
                 </div>
             ) : null}
             {threads.length ? (
@@ -141,11 +187,11 @@ export function ThreadPanel({
                         />
                     ))}
                 </ol>
-            ) : (
-                <p class="p-6 text-center text-sm text-stone-600">
+            ) : loadState === 'ready' ? (
+                <p class={`p-6 text-center ${TEXT.secondary}`}>
                     {filter === 'open' ? 'No open comments yet.' : 'Nothing here.'}
                 </p>
-            )}
+            ) : null}
         </aside>
     );
 }

@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
-import type { AdminUser, User } from '../../shared/api/auth.ts';
+import { type AdminUser, adminUsersSchema, type User } from '../../shared/api/auth.ts';
 import type { Project } from '../../shared/api/projects.ts';
 import { api } from './api.ts';
 
@@ -44,7 +44,7 @@ export function useWorkspaceOwners(enabled: boolean) {
     useEffect(() => {
         if (!enabled || loading) return;
         loading = true;
-        api.get<AdminUser[]>('/admin/users')
+        api.get('/admin/users', adminUsersSchema)
             .then((list) => {
                 accounts.value = list;
             })

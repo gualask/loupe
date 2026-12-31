@@ -1,16 +1,37 @@
 import { Hono } from 'hono';
 import type { z } from 'zod';
-import { inviteRequestSchema, updateUserRequestSchema } from '../../shared/api/auth.ts';
+import {
+    accountLinkSchema,
+    adminUserSchema,
+    adminUsersSchema,
+    inviteRequestSchema,
+    updateUserRequestSchema,
+} from '../../shared/api/auth.ts';
 import { createAccountLink, isActive, toAdminUser } from '../auth/accounts.ts';
 import { currentAdmin, requireAdmin } from '../auth/session.ts';
 import { deleteInvitesCreatedBy, deleteResetTokensOfUser } from '../db/account-tokens.ts';
 import { atomically, type Db } from '../db/client.ts';
 import { deleteUserSessions } from '../db/sessions.ts';
 import { findUserById, listUsers, type UserRow, updateUser } from '../db/users.ts';
-import { apiError, notFound, parseJson } from '../http.ts';
+import { apiError, defineHandler, idParam, notFound } from '../http.ts';
 import type { AppDeps, AppEnv } from '../types.ts';
 
 type UserChanges = z.infer<typeof updateUserRequestSchema>;
+
+function changeUser(db: Db, adminId: string, userId: string, changes: UserChanges) {
+    const user = findUserById(db, userId);
+    if (!user) throw notFound();
+    // An admin cannot demote or disable themselves, so at least one admin always remains.
+    if (user.id === adminId) {
+        throw apiError(409, 'cannot_modify_self', 'You cannot change your own account.');
+    }
+    const row = updateUser(db, user.id, {
+        role: changes.role,
+        disabledAt: disabledAtAfter(changes, user),
+    });
+    revokeLostAccess(db, user.id, changes);
+    return row ?? user;
+}
 
 /** When the account is disabled after the change: kept from earlier, now, or never. */
 function disabledAtAfter({ disabled }: UserChanges, user: UserRow) {
@@ -33,47 +54,49 @@ export function adminRoutes(deps: AppDeps) {
     const { db, config } = deps;
     return new Hono<AppEnv>()
         .use(requireAdmin)
-        .get('/users', (c) => c.json(listUsers(db).map(toAdminUser)))
-        .post('/invites', async (c) => {
-            const { role } = await parseJson(c, inviteRequestSchema);
-            const link = atomically(db, () =>
-                createAccountLink(db, config, {
-                    kind: 'invite',
-                    role,
-                    createdBy: currentAdmin(c, deps).id,
-                }),
-            );
-            return c.json(link, 201);
-        })
-        .post('/users/:id/reset-link', (c) => {
-            const user = findUserById(db, c.req.param('id'));
-            if (!user) throw notFound();
-            if (!isActive(user))
-                throw apiError(409, 'account_disabled', 'This account is disabled.');
-            const link = createAccountLink(db, config, { kind: 'reset', userId: user.id });
-            return c.json(link, 201);
-        })
-        .patch('/users/:id', async (c) => {
-            const changes = await parseJson(c, updateUserRequestSchema);
-            const updated = atomically(db, () => {
-                const admin = currentAdmin(c, deps);
-                const user = findUserById(db, c.req.param('id'));
-                if (!user) throw notFound();
-                // An admin cannot demote or disable themselves, so at least one admin always remains.
-                if (user.id === admin.id) {
-                    throw apiError(
-                        409,
-                        'cannot_modify_self',
-                        'You cannot change your own account.',
+        .get(
+            '/users',
+            defineHandler({ response: adminUsersSchema })(() => listUsers(db).map(toAdminUser)),
+        )
+        .post(
+            '/invites',
+            defineHandler({ json: inviteRequestSchema, response: accountLinkSchema })(
+                (c, { json: { role } }) => {
+                    const link = atomically(db, () =>
+                        createAccountLink(db, config, {
+                            kind: 'invite',
+                            role,
+                            createdBy: currentAdmin(c, deps).id,
+                        }),
                     );
-                }
-                const row = updateUser(db, user.id, {
-                    role: changes.role,
-                    disabledAt: disabledAtAfter(changes, user),
-                });
-                revokeLostAccess(db, user.id, changes);
-                return row ?? user;
-            });
-            return c.json(toAdminUser(updated));
-        });
+                    c.status(201);
+                    return link;
+                },
+            ),
+        )
+        .post(
+            '/users/:id/reset-link',
+            defineHandler({ param: idParam, response: accountLinkSchema })((c, { param }) => {
+                const user = findUserById(db, param.id);
+                if (!user) throw notFound();
+                if (!isActive(user))
+                    throw apiError(409, 'account_disabled', 'This account is disabled.');
+                const link = createAccountLink(db, config, { kind: 'reset', userId: user.id });
+                c.status(201);
+                return link;
+            }),
+        )
+        .patch(
+            '/users/:id',
+            defineHandler({
+                param: idParam,
+                json: updateUserRequestSchema,
+                response: adminUserSchema,
+            })((c, { param, json: changes }) => {
+                const updated = atomically(db, () =>
+                    changeUser(db, currentAdmin(c, deps).id, param.id, changes),
+                );
+                return toAdminUser(updated);
+            }),
+        );
 }

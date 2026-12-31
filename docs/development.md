@@ -4,7 +4,7 @@
 
 - Node.js 26.13 or newer (native Argon2id); `.nvmrc` names the exact release, so `nvm use`
   picks it
-- pnpm 11
+- pnpm 12 (see `packageManager` in `package.json` for the exact version)
 
 ## Setup
 
@@ -25,9 +25,11 @@ server. Local data is stored in `./data`.
 | `pnpm build` | Type-check and build the web app and the bridge into `dist/` |
 | `pnpm start` | Run the production server from the working tree, after `pnpm build` |
 | `pnpm test` | Run the tests (Vitest) |
+| `pnpm test:watch` | Rerun affected tests as files change |
 | `pnpm lint` | Check formatting and lint rules (Biome); `pnpm format` fixes formatting |
 | `pnpm typecheck` | Type-check the whole project |
 | `pnpm knip` | Find unused files, exports and dependencies |
+| `pnpm knip --production` | Check the runtime code, including the maintenance CLI, without tests or their helpers |
 | `pnpm db:generate` | Generate a migration after changing the database schema |
 | `docker build -t loupe .` | Build the production image |
 

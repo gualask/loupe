@@ -1,13 +1,13 @@
 import type { Author } from '../../shared/api/reviews.ts';
 import { authorColor, initials } from '../lib/colors.ts';
 import { Badge } from '../ui/Badge.tsx';
-import { AVATAR } from '../ui/styles.ts';
+import { AVATAR, TEXT } from '../ui/styles.ts';
 
 export function Avatar({ author, size = 'md' }: { author: Author; size?: keyof typeof AVATAR }) {
     const px = AVATAR[size];
     return (
         <span
-            class="inline-grid shrink-0 place-items-center rounded-full font-semibold text-white ring-2 ring-white"
+            class={`inline-grid shrink-0 place-items-center rounded-full ring-2 ring-white ${TEXT.marker}`}
             style={{
                 width: `${px}px`,
                 height: `${px}px`,

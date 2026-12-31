@@ -1,8 +1,16 @@
-import { and, count, eq, inArray, max, type SQL, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, max, type SQL, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
-import type { PinAnchor } from '../../shared/anchor.ts';
+import { AWAITING_REPLY } from '../../shared/api/reviews.ts';
 import type { Db } from './client.ts';
-import { comments, mockups, mockupVersions, threads, users, viewers } from './schema.ts';
+import {
+    comments,
+    deletedThreads,
+    mockups,
+    mockupVersions,
+    threads,
+    users,
+    viewers,
+} from './schema.ts';
 
 type ThreadRow = typeof threads.$inferSelect;
 type CommentRow = typeof comments.$inferSelect;
@@ -15,11 +23,29 @@ export type ThreadWithComments = Authored<ThreadRow> & { comments: Authored<Comm
 
 const userRef = { id: users.id, displayName: users.displayName };
 // Insertion order: timestamps can tie within a millisecond, rowids cannot.
-const byInsertion = (table: typeof threads | typeof comments) => sql`${table}.rowid`;
+const byInsertion = (table: typeof threads | typeof comments | typeof latestComment) =>
+    sql`${table}.rowid`;
+
+/** The last visible comment on a version, including replies posted within the same millisecond. */
+export function lastCommentId(db: Pick<Db, 'select'>, versionId: string) {
+    const last = db
+        .select({ id: comments.id })
+        .from(threads)
+        .innerJoin(comments, eq(comments.threadId, threads.id))
+        .where(and(eq(threads.versionId, versionId), isNull(comments.deletedAt)))
+        .orderBy(desc(byInsertion(comments)))
+        .limit(1)
+        .get();
+    return last?.id ?? null;
+}
 
 // Aliased, so the subqueries below cannot be confused with tables the outer query joins. In a
 // sql template an alias renders as its name alone: `from` names the table before it.
 const latestComment = alias(comments, 'latest_comment');
+const awaitingAuthorId =
+    AWAITING_REPLY.lastAuthor === 'viewer'
+        ? latestComment.authorViewerId
+        : latestComment.authorUserId;
 const awaitedVersion = alias(mockupVersions, 'awaited_version');
 const awaitedMockup = alias(mockups, 'awaited_mockup');
 
@@ -29,16 +55,16 @@ const awaitedMockup = alias(mockups, 'awaited_mockup');
  * Reads the `threads` row of the outer query; the web app marks the same threads (`awaitsReply`
  * in shared/api/reviews.ts).
  */
-export const awaitsReplySql = sql`(${threads.status} = 'open'
+export const awaitsReplySql = sql`(${threads.status} = ${AWAITING_REPLY.status}
     and not exists (
         select 1 from ${mockupVersions} ${awaitedVersion}
         inner join ${mockups} ${awaitedMockup} on ${awaitedMockup.id} = ${awaitedVersion.mockupId}
         where ${awaitedVersion.id} = ${threads.versionId} and ${awaitedMockup.archivedAt} is not null
     )
     and (
-        select ${latestComment.authorViewerId} is not null from ${comments} ${latestComment}
+        select ${awaitingAuthorId} is not null from ${comments} ${latestComment}
         where ${latestComment.threadId} = ${threads.id} and ${latestComment.deletedAt} is null
-        order by ${latestComment}.rowid desc limit 1
+        order by ${desc(byInsertion(latestComment))} limit 1
     ))`;
 
 function loadThreads(db: Db, where: SQL | undefined): ThreadWithComments[] {
@@ -80,12 +106,42 @@ export function findThread(db: Db, id: string) {
     return db.select().from(threads).where(eq(threads.id, id)).get();
 }
 
+// The same identity is checked on a retry and kept when a thread is deleted.
+function threadCreation(db: Pick<Db, 'select'>, id: string) {
+    return db
+        .select({
+            id: threads.id,
+            versionId: threads.versionId,
+            firstCommentId: comments.id,
+            authorViewerId: threads.authorViewerId,
+            authorUserId: threads.authorUserId,
+        })
+        .from(threads)
+        .innerJoin(comments, eq(comments.threadId, threads.id))
+        .where(eq(threads.id, id))
+        .orderBy(byInsertion(comments))
+        .limit(1);
+}
+
+export function findThreadCreation(db: Db, id: string) {
+    const current = threadCreation(db, id).get();
+    if (current) return { ...current, deleted: false };
+    const deleted = db.select().from(deletedThreads).where(eq(deletedThreads.id, id)).get();
+    if (deleted) return { ...deleted, deleted: true };
+}
+
+/** Remember the original creation before deleting its comments in the same transaction. */
+export function deleteEmptyThread(tx: Pick<Db, 'select' | 'insert' | 'delete'>, id: string) {
+    tx.insert(deletedThreads).select(threadCreation(tx, id)).run();
+    tx.delete(threads).where(eq(threads.id, id)).run();
+}
+
 type AuthorIds = { authorViewerId: string | null; authorUserId: string | null };
 
 /** Creates a thread together with its first comment; a pin gets the next number. */
 export function insertThread(
     db: Db,
-    thread: { id: string; versionId: string; kind: 'pin' | 'general'; anchor: PinAnchor | null },
+    thread: Pick<ThreadRow, 'id' | 'versionId' | 'kind' | 'anchor'>,
     comment: { id: string; body: string },
     author: AuthorIds,
 ) {
@@ -108,18 +164,13 @@ export function insertThread(
     });
 }
 
-export function updateThreadStatus(
-    db: Db,
-    id: string,
-    status: 'open' | 'resolved',
-    userId: string,
-) {
-    const resolved = status === 'resolved';
+/** Record the editor who resolved the thread, or clear the resolution when it reopens. */
+export function setThreadResolution(db: Db, id: string, resolvedBy: string | null) {
     db.update(threads)
         .set({
-            status,
-            resolvedBy: resolved ? userId : null,
-            resolvedAt: resolved ? new Date() : null,
+            status: resolvedBy === null ? 'open' : 'resolved',
+            resolvedBy,
+            resolvedAt: resolvedBy === null ? null : new Date(),
         })
         .where(eq(threads.id, id))
         .run();
@@ -175,7 +226,7 @@ export function threadActivity(db: Db, versionIds: string[]) {
         .groupBy(threads.versionId)
         .all();
     return (versionId: string) => {
-        const countOf = (status: string) =>
+        const countOf = (status: ThreadRow['status']) =>
             counts.find((c) => c.versionId === versionId && c.status === status)?.n ?? 0;
         return {
             openThreads: countOf('open'),

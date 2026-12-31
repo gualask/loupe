@@ -3,17 +3,18 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
 import { csrf } from 'hono/csrf';
-import { HTTPException } from 'hono/http-exception';
+import { matchedRoutes } from 'hono/route';
+import { uploadPaths } from '../shared/api/paths.ts';
 import { sessionMiddleware } from './auth/session.ts';
 import { pingDb } from './db/client.ts';
 import { findShareTokenOfCurrentVersion } from './db/mockups.ts';
-import { apiError, notFound } from './http.ts';
+import { apiError, handleError, notFound } from './http.ts';
 import { createHub } from './review/hub.ts';
 import { createShareAccess } from './review/share-access.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { authRoutes } from './routes/auth.ts';
 import { eventRoutes } from './routes/events.ts';
-import { isMockupUpload, projectRoutes } from './routes/projects.ts';
+import { projectRoutes } from './routes/projects.ts';
 import { shareApiRoutes, shareContentRoutes } from './routes/share.ts';
 import { threadRoutes } from './routes/threads.ts';
 import { viewerRoutes } from './routes/viewers.ts';
@@ -37,6 +38,23 @@ const APP_POLICY = [
 // exhaust memory.
 const MAX_JSON_BYTES = 64 * 1024;
 
+/** Match Hono's registered POST patterns. Uploads check access before counting bytes. */
+function limitJsonBodies(): MiddlewareHandler<AppEnv> {
+    const uploads = new Set(Object.values(uploadPaths).map((path) => `/api${path(':id')}`));
+    const limit = bodyLimit({
+        maxSize: MAX_JSON_BYTES,
+        onError: () => {
+            throw apiError(413, 'payload_too_large', 'The request is too large.');
+        },
+    });
+    return (c, next) => {
+        if (c.req.method === 'POST' && matchedRoutes(c).some((route) => uploads.has(route.path))) {
+            return next();
+        }
+        return limit(c, next);
+    };
+}
+
 /** Sets Cache-Control on files that were found (serveStatic's onFound runs too late for it). */
 function cacheFound(cacheControl: string): MiddlewareHandler {
     return async (c, next) => {
@@ -58,14 +76,7 @@ export function createApp(
     const hub = createHub((versionId) => findShareTokenOfCurrentVersion(db, versionId));
     const access = createShareAccess(db);
 
-    app.onError((err, c) => {
-        if (err instanceof HTTPException) return err.getResponse();
-        console.error(err);
-        return c.json(
-            { error: 'internal_error', message: 'The server had a problem. Retry later.' },
-            500,
-        );
-    });
+    app.onError(handleError);
 
     // The web app is compressed; mockup documents come already compressed from their cache, which
     // the middleware leaves as they are. API responses are small and carry secrets (share and
@@ -92,13 +103,7 @@ export function createApp(
         await next();
         c.res.headers.set('Cache-Control', 'no-store');
     });
-    const jsonLimit = bodyLimit({
-        maxSize: MAX_JSON_BYTES,
-        onError: () => {
-            throw apiError(413, 'payload_too_large', 'The request is too large.');
-        },
-    });
-    app.use('/api/*', (c, next) => (isMockupUpload(c.req.path) ? next() : jsonLimit(c, next)));
+    app.use('/api/*', limitJsonBodies());
     app.use('/api/*', csrf({ origin: config.publicUrl }), sessionMiddleware(deps));
     app.route('/api/auth', authRoutes(deps));
     app.route('/api/admin', adminRoutes(deps));

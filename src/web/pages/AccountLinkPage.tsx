@@ -1,10 +1,18 @@
 import type { TargetedEvent } from 'preact';
 import { useState } from 'preact/hooks';
 import { useLocation, useRoute } from 'preact-iso';
-import type { AccountTokenInfo, User } from '../../shared/api/auth.ts';
+import {
+    ACCOUNT_NAME_MAX_LENGTH,
+    type AccountTokenInfo,
+    accountTokenInfoSchema,
+    PASSWORD_MIN_LENGTH,
+    USERNAME_HINT,
+    USERNAME_PATTERN,
+    userSchema,
+} from '../../shared/api/auth.ts';
 import { api } from '../lib/api.ts';
 import { useFormSubmit } from '../lib/form.ts';
-import { useResource } from '../lib/resource.ts';
+import { useApiResource } from '../lib/resource.ts';
 import { currentUser } from '../lib/session.ts';
 import { Button } from '../ui/Button.tsx';
 import { CenteredCard } from '../ui/CenteredCard.tsx';
@@ -12,6 +20,7 @@ import { FormError } from '../ui/FormError.tsx';
 import { CenteredLoadStatus } from '../ui/LoadStatus.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { PasswordField } from '../ui/PasswordField.tsx';
+import { TEXT } from '../ui/styles.ts';
 import { TextField } from '../ui/TextField.tsx';
 
 const TITLES: Record<AccountTokenInfo['kind'], string> = {
@@ -25,12 +34,12 @@ export function AccountLinkPage() {
     const { params } = useRoute();
     const { route } = useLocation();
     const token = params.token ?? '';
-    const resource = useResource(`/auth/tokens/${token}`, api.get<AccountTokenInfo>);
+    const resource = useApiResource(`/auth/tokens/${token}`, accountTokenInfoSchema);
     const [form, setForm] = useState({ username: '', displayName: '', password: '' });
     const { error, pending, submit } = useFormSubmit(async () => {
         const reset = resource.status === 'ready' && resource.data.kind === 'reset';
         const body = reset ? { password: form.password } : form;
-        currentUser.value = await api.post<User>(`/auth/tokens/${token}`, body);
+        currentUser.value = await api.post(`/auth/tokens/${token}`, userSchema, body);
         route('/', true);
     });
 
@@ -60,7 +69,7 @@ export function AccountLinkPage() {
                     </Notice>
                 ) : null}
                 {info.kind === 'reset' ? (
-                    <p class="text-sm text-stone-600">
+                    <p class={TEXT.secondary}>
                         Account: <strong>{info.username}</strong>
                         {/* Lets password managers store the new password for this account. */}
                         <input
@@ -74,7 +83,7 @@ export function AccountLinkPage() {
                 ) : (
                     <>
                         {info.kind === 'invite' && (
-                            <p class="text-sm text-stone-600">
+                            <p class={TEXT.secondary}>
                                 You have been invited as <strong>{info.role}</strong>.
                             </p>
                         )}
@@ -82,8 +91,8 @@ export function AccountLinkPage() {
                             label="Username"
                             autocomplete="username"
                             required
-                            pattern="[A-Za-z0-9._\-]{3,32}"
-                            hint="3–32 characters: letters, digits, dot, dash or underscore."
+                            pattern={USERNAME_PATTERN}
+                            hint={`${USERNAME_HINT}.`}
                             value={form.username}
                             onInput={set('username')}
                         />
@@ -91,7 +100,7 @@ export function AccountLinkPage() {
                             label="Display name"
                             autocomplete="name"
                             required
-                            maxLength={64}
+                            maxLength={ACCOUNT_NAME_MAX_LENGTH}
                             value={form.displayName}
                             onInput={set('displayName')}
                         />
@@ -101,8 +110,8 @@ export function AccountLinkPage() {
                     label="Password"
                     autocomplete="new-password"
                     required
-                    minLength={10}
-                    hint="At least 10 characters. A few random words work well."
+                    minLength={PASSWORD_MIN_LENGTH}
+                    hint={`At least ${PASSWORD_MIN_LENGTH} characters. A few random words work well.`}
                     value={form.password}
                     onInput={set('password')}
                 />

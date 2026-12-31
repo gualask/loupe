@@ -1,4 +1,4 @@
-import type { Project } from '../../shared/api/projects.ts';
+import { type Project, projectSchema } from '../../shared/api/projects.ts';
 import { api } from './api.ts';
 import { confirmDialog } from './confirm.ts';
 import { plural } from './format.ts';
@@ -8,10 +8,11 @@ import { plural } from './format.ts';
 /** What a project form edits. */
 type ProjectFields = Pick<Project, 'name' | 'description'>;
 
-export const createProject = (fields: ProjectFields) => api.post<Project>('/projects', fields);
+export const createProject = (fields: ProjectFields) =>
+    api.post('/projects', projectSchema, fields);
 
 export const updateProject = (project: Project, fields: ProjectFields) =>
-    api.patch<Project>(`/projects/${project.id}`, fields);
+    api.patch(`/projects/${project.id}`, projectSchema, fields);
 
 /** Deletes a project with its `mockups` once confirmed; false when the user changes their mind. */
 export async function deleteProject(project: Project, mockups: number) {

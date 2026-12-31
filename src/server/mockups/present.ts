@@ -1,3 +1,4 @@
+import { sharePath } from '../../shared/api/paths.ts';
 import type { Mockup, MockupVersion, Project, ThreadTotals } from '../../shared/api/projects.ts';
 import type { Config } from '../config.ts';
 import type { MockupVersionRow, MockupWithVersion } from '../db/mockups.ts';
@@ -54,7 +55,7 @@ export function toMockup(
         id: mockup.id,
         project: { id: project.project.id, name: project.project.name, owner: ownerOf(project) },
         name: mockup.name,
-        shareUrl: `${config.publicUrl}/s/${mockup.shareToken}`,
+        shareUrl: `${config.publicUrl}${sharePath(mockup.shareToken)}`,
         archivedAt: mockup.archivedAt?.toISOString() ?? null,
         version: toMockupVersion(version),
         activity: {

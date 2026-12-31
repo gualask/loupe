@@ -1,7 +1,3 @@
-allowBuilds:
-  esbuild: true
-
-peerDependencyRules:
-  allowedVersions:
-    # Tabler has not widened its peer range yet; the icons render fine on Preact 11.
-    '@tabler/icons-preact>preact': '11'
+overrides:
+  # The prerender plugin still requests v6, which pulls in unpatched css-what and domutils.
+  'vite-prerender-plugin>node-html-parser@^6': ^9.0.25

@@ -11,12 +11,11 @@ import { MockupNotices } from '../components/MockupNotices.tsx';
 import { RenameMockupDialog } from '../components/RenameMockupDialog.tsx';
 import { ReviewersPanel } from '../components/ReviewersPanel.tsx';
 import { SharePanel } from '../components/SharePanel.tsx';
-import { api } from '../lib/api.ts';
 import { useBridge } from '../lib/bridge.ts';
 import { useAction } from '../lib/form.ts';
 import { formatDate, uploadedFrom } from '../lib/format.ts';
 import { isReport, useMockupReports } from '../lib/mockup-reports.ts';
-import { deleteMockup, setArchived, uploadVersion } from '../lib/mockups.ts';
+import { deleteMockup, loadMockupDetail, setArchived, uploadVersion } from '../lib/mockups.ts';
 import { useResource } from '../lib/resource.ts';
 import { mockupContentSrc, reviewSpaceHref } from '../lib/share.ts';
 import { Badge } from '../ui/Badge.tsx';
@@ -30,9 +29,8 @@ import { buttonClass, CARD_CLASS, ICON } from '../ui/styles.ts';
 export function MockupPage() {
     const { params } = useRoute();
     const { route } = useLocation();
-    const resource = useResource(`/mockups/${params.id}`, api.get<Mockup>);
-    const [renaming, setRenaming] = useState(false);
-    const [versionsOpen, setVersionsOpen] = useState(false);
+    const resource = useResource<Mockup>(params.id ?? '', loadMockupDetail);
+    const [dialog, setDialog] = useState<'rename' | 'versions'>();
     // Uploads, archiving and deleting, one at a time.
     const action = useAction();
 
@@ -50,7 +48,7 @@ export function MockupPage() {
 
     const uploadFile = (file: File) =>
         action.run(async () => {
-            const updated = await uploadVersion(mockup, file);
+            const updated = await uploadVersion(mockup, file, replaceMockup);
             if (updated) replaceMockup(updated);
         }, 'upload');
 
@@ -81,23 +79,11 @@ export function MockupPage() {
                     actions={
                         <>
                             {mockup.archivedAt ? null : (
-                                <HtmlFileButton
-                                    variant="ghost"
-                                    disabled={action.pending}
-                                    title="Same link and reviewers; the new version starts without comments."
+                                <UploadVersionButton
+                                    pending={action.pending}
+                                    uploading={action.running === 'upload'}
                                     onFile={uploadFile}
-                                >
-                                    <IconUpload size={ICON.md} />
-                                    {action.running === 'upload' ? (
-                                        'Uploading…'
-                                    ) : (
-                                        // Short on phones, so the actions fit on one row.
-                                        <span>
-                                            Upload
-                                            <span class="hidden sm:inline"> new version</span>
-                                        </span>
-                                    )}
-                                </HtmlFileButton>
+                                />
                             )}
                             <a href={reviewSpaceHref(mockup)} class={buttonClass()}>
                                 <IconMessages size={ICON.md} />
@@ -107,9 +93,9 @@ export function MockupPage() {
                                 mockup={mockup}
                                 size="lg"
                                 disabled={action.pending}
-                                onRename={() => setRenaming(true)}
+                                onRename={() => setDialog('rename')}
                                 onSetArchived={archive}
-                                onEarlierVersions={() => setVersionsOpen(true)}
+                                onEarlierVersions={() => setDialog('versions')}
                                 onDelete={remove}
                             />
                         </>
@@ -117,23 +103,11 @@ export function MockupPage() {
                 />
                 {/* Right below the header, so a mistaken archiving is undone in place. */}
                 {mockup.archivedAt ? (
-                    <Notice tone="neutral">
-                        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                            <p>
-                                Archived on {formatDate(mockup.archivedAt)}. The comments stay
-                                readable through the link; nothing can be added or changed.
-                            </p>
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={action.pending}
-                                onClick={() => archive(false)}
-                            >
-                                <IconArchiveOff size={ICON.md} />
-                                Unarchive
-                            </Button>
-                        </div>
-                    </Notice>
+                    <ArchiveNotice
+                        archivedAt={mockup.archivedAt}
+                        pending={action.pending}
+                        onUnarchive={() => archive(false)}
+                    />
                 ) : null}
                 <FormError message={action.error} />
                 {/* Side by side on wide screens, within the window: only the preview and the
@@ -147,23 +121,26 @@ export function MockupPage() {
                             <SharePanel mockup={mockup} onChange={replaceMockup} />
                         </div>
                         <div class={`flex flex-col overflow-hidden lg:min-h-0 ${CARD_CLASS}`}>
-                            <ReviewersPanel key={mockup.version.number} mockup={mockup} />
+                            <ReviewersPanel
+                                key={`${mockup.version.number}:${JSON.stringify(mockup.activity)}`}
+                                mockup={mockup}
+                            />
                         </div>
                     </div>
                 </div>
             </div>
-            {renaming ? (
+            {dialog === 'rename' ? (
                 <RenameMockupDialog
                     mockup={mockup}
                     onSaved={(updated) => {
                         replaceMockup(updated);
-                        setRenaming(false);
+                        setDialog(undefined);
                     }}
-                    onClose={() => setRenaming(false)}
+                    onClose={() => setDialog(undefined)}
                 />
             ) : null}
-            {versionsOpen ? (
-                <EarlierVersionsDialog mockup={mockup} onClose={() => setVersionsOpen(false)} />
+            {dialog === 'versions' ? (
+                <EarlierVersionsDialog mockup={mockup} onClose={() => setDialog(undefined)} />
             ) : null}
         </AppShell>
     );
@@ -196,5 +173,60 @@ function MockupPreview({ mockup }: { mockup: Mockup }) {
                 />
             </div>
         </div>
+    );
+}
+
+function UploadVersionButton({
+    pending,
+    uploading,
+    onFile,
+}: {
+    pending: boolean;
+    uploading: boolean;
+    onFile: (file: File) => void;
+}) {
+    return (
+        <HtmlFileButton
+            variant="ghost"
+            disabled={pending}
+            title="Same link and reviewers; the new version starts without comments."
+            onFile={onFile}
+        >
+            <IconUpload size={ICON.md} />
+            {uploading ? (
+                'Uploading…'
+            ) : (
+                // Short on phones, so the actions fit on one row.
+                <span>
+                    Upload
+                    <span class="hidden sm:inline"> new version</span>
+                </span>
+            )}
+        </HtmlFileButton>
+    );
+}
+
+function ArchiveNotice({
+    archivedAt,
+    pending,
+    onUnarchive,
+}: {
+    archivedAt: string;
+    pending: boolean;
+    onUnarchive: () => void;
+}) {
+    return (
+        <Notice tone="neutral">
+            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p>
+                    Archived on {formatDate(archivedAt)}. The comments stay readable through the
+                    link. No one can add or change comments.
+                </p>
+                <Button variant="secondary" size="sm" disabled={pending} onClick={onUnarchive}>
+                    <IconArchiveOff size={ICON.md} />
+                    Unarchive
+                </Button>
+            </div>
+        </Notice>
     );
 }

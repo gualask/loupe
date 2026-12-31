@@ -4,6 +4,7 @@ import { regenerateShareLink } from '../lib/mockups.ts';
 import { CopyField } from '../ui/CopyField.tsx';
 import { FormError } from '../ui/FormError.tsx';
 import { Section } from '../ui/Section.tsx';
+import { TEXT } from '../ui/styles.ts';
 
 /** The share link of a mockup, and the way to replace it. */
 export function SharePanel({
@@ -25,7 +26,7 @@ export function SharePanel({
         <Section title="Share">
             <CopyField value={mockup.shareUrl} />
             {/* Rarely needed and it cuts everyone off, so it stays out of the way. */}
-            <p class="text-stone-500 text-xs">
+            <p class={TEXT.meta}>
                 Anyone with the link can open the mockup and comment. Link reached the wrong people?{' '}
                 <button
                     type="button"

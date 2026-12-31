@@ -8,7 +8,7 @@ import { useWorkspaceOwners, type Workspace, workspaceHref } from '../lib/worksp
 import { Badge } from '../ui/Badge.tsx';
 import { Logo } from '../ui/Logo.tsx';
 import { Menu, type MenuItem } from '../ui/Menu.tsx';
-import { ICON, TOP_BAR_CLASS } from '../ui/styles.ts';
+import { ICON, TEXT, TOP_BAR_CLASS } from '../ui/styles.ts';
 import { Avatar } from './Avatar.tsx';
 
 /** A page above the current one, linked from the top bar. */
@@ -98,7 +98,7 @@ function AccountMenu({ user }: { user: User }) {
                         </p>
                         <Badge>{ROLE_LABELS[user.role]}</Badge>
                     </div>
-                    <p class="truncate text-stone-500 text-xs">@{user.username}</p>
+                    <p class={`truncate ${TEXT.meta}`}>@{user.username}</p>
                 </>
             }
             items={items}

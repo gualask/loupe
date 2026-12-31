@@ -153,7 +153,11 @@ it, this is what your privacy notice needs to cover.
 - **Presence**: who has the review space open is kept in memory only and shown to the others on
   the same link while they are there.
 - **In the viewer's browser**: `localStorage` holds the viewer key of each mockup, the chosen name
-  and comments not sent yet.
+  and unsent comments. A pin draft includes its version, thread id and anchor, which may contain
+  a short excerpt of the element's text. When Web Locks are unavailable, tabs use IndexedDB to
+  coordinate registration and comment submission. Each temporary lock has a mockup id, a
+  random owner id and an expiry time. Submission locks also identify the comment. Neither
+  kind contains a viewer key or comment text.
 - **Not stored**: IP addresses, user agents and request logs. The server logs only its start, the
   setup link and errors.
 - **Retention**: viewer data lasts as long as its mockup; deleting a mockup or project deletes its

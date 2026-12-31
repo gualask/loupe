@@ -1,13 +1,18 @@
-import type { Context, MiddlewareHandler } from 'hono';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
+import { uploadPaths } from '../../shared/api/paths.ts';
 import {
     createProjectRequestSchema,
-    type MockupVersion,
+    mockupDetailSchema,
+    mockupSchema,
+    mockupVersionsSchema,
     NAME_MAX_LENGTH,
-    type ProjectDetail,
+    projectDetailSchema,
+    projectSchema,
+    projectsSchema,
     updateMockupRequestSchema,
     updateProjectRequestSchema,
 } from '../../shared/api/projects.ts';
+import { reviewerSummariesSchema } from '../../shared/api/reviews.ts';
 import { randomToken } from '../auth/crypto.ts';
 import { signedInUser } from '../auth/session.ts';
 import {
@@ -29,25 +34,35 @@ import {
     listProjects,
     updateProject,
 } from '../db/projects.ts';
-import { countThreadsByViewer, lastCommentsByViewer, threadActivity } from '../db/threads.ts';
+import {
+    countThreadsByViewer,
+    lastCommentId,
+    lastCommentsByViewer,
+    threadActivity,
+} from '../db/threads.ts';
 import { listViewers } from '../db/viewers.ts';
-import { apiError, notFound, parseJson, parseVersionNumber } from '../http.ts';
+import {
+    apiError,
+    defineHandler,
+    idParam,
+    notFound,
+    parseJson,
+    parseVersionNumber,
+} from '../http.ts';
 import { canManage } from '../mockups/access.ts';
 import { deleteUnreferencedFiles, storeMockupFile } from '../mockups/files.ts';
 import { toMockup, toMockupVersion, toProject } from '../mockups/present.ts';
-import { createUploadReader, truncate } from '../mockups/upload.ts';
+import {
+    createUploadReader,
+    truncate,
+    versionConfirmation,
+    versionUploadError,
+} from '../mockups/upload.ts';
 import type { Hub } from '../review/hub.ts';
 import { toReviewerSummaries } from '../review/present.ts';
 import type { AppDeps, AppEnv } from '../types.ts';
 
-/**
- * Whether a request is a mockup upload (`POST /projects/:id/mockups` and
- * `POST /mockups/:id/versions` below): it has its own size limit, so the API-wide JSON limit
- * (app.ts) does not apply.
- */
-export function isMockupUpload(path: string) {
-    return /^\/api\/(projects\/[^/]+\/mockups|mockups\/[^/]+\/versions)$/.test(path);
-}
+const mockupHandler = defineHandler({ param: idParam, response: mockupSchema });
 
 export function projectRoutes({ db, config, hub }: AppDeps & { hub: Hub }) {
     /**
@@ -85,43 +100,45 @@ export function projectRoutes({ db, config, hub }: AppDeps & { hub: Hub }) {
 
     const upload = createUploadReader(config.maxUploadBytes);
 
-    /**
-     * Runs `find`, which refuses whoever may not upload to `:id`, ahead of `upload.limit`: a body
-     * sent in chunks is read into memory to be counted, which only they may cause.
-     */
-    const uploaderOf =
-        (find: (c: Context<AppEnv>, id: string) => unknown): MiddlewareHandler<AppEnv> =>
-        async (c, next) => {
-            find(c, c.req.param('id') ?? '');
-            await next();
-        };
-
     return new Hono<AppEnv>()
-        .get('/projects', (c) => {
-            const user = signedInUser(c);
-            const rows = listProjects(db, user.role === 'admin' ? undefined : user.id);
-            return c.json(rows.map(toProject));
-        })
-        .post('/projects', async (c) => {
-            const input = await parseJson(c, createProjectRequestSchema);
-            const id = insertProject(db, { ownerId: signedInUser(c).id, ...input });
-            return c.json(toProject(managedProject(c, id)), 201);
-        })
-        .get('/projects/:id', (c) => {
-            const row = managedProject(c, c.req.param('id'));
-            const rows = listMockups(db, row.project.id);
-            const activity = activityOf(rows);
-            const body: ProjectDetail = {
-                ...toProject(row),
-                mockups: rows.map((m) => toMockup(config, m, row, activity(m))),
-            };
-            return c.json(body);
-        })
-        .patch('/projects/:id', async (c) => {
-            const row = managedProject(c, c.req.param('id'));
-            updateProject(db, row.project.id, await parseJson(c, updateProjectRequestSchema));
-            return c.json(toProject(managedProject(c, row.project.id)));
-        })
+        .get(
+            '/projects',
+            defineHandler({ response: projectsSchema })((c) => {
+                const user = signedInUser(c);
+                const rows = listProjects(db, user.role === 'admin' ? undefined : user.id);
+                return rows.map(toProject);
+            }),
+        )
+        .post(
+            '/projects',
+            defineHandler({ json: createProjectRequestSchema, response: projectSchema })(
+                (c, { json: input }) => {
+                    const id = insertProject(db, { ownerId: signedInUser(c).id, ...input });
+                    c.status(201);
+                    return toProject(managedProject(c, id));
+                },
+            ),
+        )
+        .get(
+            '/projects/:id',
+            defineHandler({ param: idParam, response: projectDetailSchema })((c, { param }) => {
+                const row = managedProject(c, param.id);
+                const rows = listMockups(db, row.project.id);
+                const activity = activityOf(rows);
+                return {
+                    ...toProject(row),
+                    mockups: rows.map((m) => toMockup(config, m, row, activity(m))),
+                };
+            }),
+        )
+        .patch(
+            '/projects/:id',
+            defineHandler({ param: idParam, response: projectSchema })(async (c, { param }) => {
+                const row = managedProject(c, param.id);
+                updateProject(db, row.project.id, await parseJson(c, updateProjectRequestSchema));
+                return toProject(managedProject(c, row.project.id));
+            }),
+        )
         .delete('/projects/:id', async (c) => {
             const row = managedProject(c, c.req.param('id'));
             const mockups = listMockups(db, row.project.id);
@@ -130,60 +147,62 @@ export function projectRoutes({ db, config, hub }: AppDeps & { hub: Hub }) {
             await cleanUpFiles();
             return c.body(null, 204);
         })
-        .post('/projects/:id/mockups', uploaderOf(managedProject), upload.limit, async (c) => {
-            const row = managedProject(c, c.req.param('id'));
-            const { fields, bytes, fileInfo } = await upload.read(c);
-            const fallbackName =
-                fileInfo.originalFilename.replace(/\.html?$/i, '') || 'Untitled mockup';
-            const name = (typeof fields.name === 'string' && fields.name.trim()) || fallbackName;
-            const id = await storeMockupFile(config.dataDir, bytes, (sha256) =>
-                insertMockup(
-                    db,
-                    {
-                        projectId: row.project.id,
-                        name: truncate(name, NAME_MAX_LENGTH),
-                        shareToken: randomToken(),
-                        createdBy: signedInUser(c).id,
-                    },
-                    { sha256, ...fileInfo },
-                ),
-            );
-            return c.json(presentMockup(managedMockup(c, id)), 201);
-        })
-        .post('/mockups/:id/versions', uploaderOf(managedMockup), upload.limit, async (c) => {
-            // Same link and viewers; the new version starts without threads.
-            const { mockup, version } = managedMockup(c, c.req.param('id'));
-            const archived = () =>
-                apiError(409, 'archived', 'Unarchive this mockup to upload a new version.');
-            // Before receiving the file, then again when storing it (insertVersion).
-            if (mockup.archivedAt) throw archived();
-            const { bytes, fileInfo } = await upload.read(c);
-            const result = await storeMockupFile(config.dataDir, bytes, (sha256) =>
-                insertVersion(db, mockup.id, {
-                    sha256,
-                    ...fileInfo,
-                    uploadedBy: signedInUser(c).id,
-                }),
-            );
-            if (result === 'archived') {
-                await cleanUpFiles();
-                throw archived();
-            }
-            if (result === 'same_file') {
-                throw apiError(409, 'same_file', 'This file is the same as the current version.');
-            }
-            // Review spaces of the previous version reconnect and learn it changed.
-            hub.close(version.id);
-            return c.json(presentMockup(managedMockup(c, mockup.id)), 201);
-        })
-        .get('/mockups/:id/versions', (c) => {
-            const body: MockupVersion[] = listEarlierVersions(
-                db,
-                managedMockup(c, c.req.param('id')),
-            ).map(toMockupVersion);
-            return c.json(body);
-        })
-        .delete('/mockups/:id/versions/:number', async (c) => {
+        .post(
+            uploadPaths.mockup(':id'),
+            upload.guard(managedProject),
+            mockupHandler(async (c, { param }) => {
+                const row = managedProject(c, param.id);
+                const { fields, bytes, fileInfo } = await upload.read(c);
+                const id = await storeMockupFile(config.dataDir, bytes, (sha256) =>
+                    insertMockup(
+                        db,
+                        {
+                            projectId: row.project.id,
+                            name: uploadName(fields.name, fileInfo.originalFilename),
+                            shareToken: randomToken(),
+                            createdBy: signedInUser(c).id,
+                        },
+                        { sha256, ...fileInfo },
+                    ),
+                );
+                c.status(201);
+                return presentMockup(managedMockup(c, id));
+            }),
+        )
+        .post(
+            uploadPaths.version(':id'),
+            upload.guard(managedMockup),
+            mockupHandler(async (c, { param }) => {
+                // Same link and viewers; the new version starts without threads.
+                const { mockup } = managedMockup(c, param.id);
+                // Before receiving the file, then again when storing it (insertVersion).
+                if (mockup.archivedAt) throw versionUploadError('archived');
+                const { fields, bytes, fileInfo } = await upload.read(c);
+                const expected = versionConfirmation(fields);
+                const result = await storeMockupFile(config.dataDir, bytes, (sha256) =>
+                    insertVersion(db, mockup.id, expected, {
+                        sha256,
+                        ...fileInfo,
+                        uploadedBy: signedInUser(c).id,
+                    }),
+                );
+                if (typeof result === 'string') {
+                    if (result !== 'same_file') await cleanUpFiles();
+                    throw versionUploadError(result);
+                }
+                // Review spaces of the previous version reconnect and learn it changed.
+                hub.close(result.previousVersionId);
+                c.status(201);
+                return presentMockup(managedMockup(c, mockup.id));
+            }),
+        )
+        .get(
+            uploadPaths.version(':id'),
+            defineHandler({ param: idParam, response: mockupVersionsSchema })((c, { param }) => {
+                return listEarlierVersions(db, managedMockup(c, param.id)).map(toMockupVersion);
+            }),
+        )
+        .delete(`${uploadPaths.version(':id')}/:number`, async (c) => {
             // Also on archived mockups: removing a file is not a review change.
             const { mockup, version } = managedMockup(c, c.req.param('id'));
             const number = parseVersionNumber(c.req.param('number'));
@@ -202,40 +221,56 @@ export function projectRoutes({ db, config, hub }: AppDeps & { hub: Hub }) {
             await cleanUpFiles();
             return c.body(null, 204);
         })
-        .get('/mockups/:id', (c) => c.json(presentMockup(managedMockup(c, c.req.param('id')))))
-        .patch('/mockups/:id', async (c) => {
-            const { mockup, version } = managedMockup(c, c.req.param('id'));
-            const { archived, ...changes } = await parseJson(c, updateMockupRequestSchema);
-            updateMockup(db, mockup.id, {
-                ...changes,
-                // Archiving again keeps the date the work was first concluded.
-                ...(archived !== undefined && {
-                    archivedAt: archived ? (mockup.archivedAt ?? new Date()) : null,
-                }),
-            });
-            // Open review spaces stop or resume accepting changes at once.
-            if (archived !== undefined && archived !== !!mockup.archivedAt) {
-                hub.publish(version.id, { type: 'archived', archived });
-            }
-            return c.json(presentMockup(managedMockup(c, mockup.id)));
-        })
-        .post('/mockups/:id/share/regenerate', (c) => {
-            const { mockup, version } = managedMockup(c, c.req.param('id'));
-            updateMockup(db, mockup.id, { shareToken: randomToken() });
-            // The old link stops at once, also for review spaces left open.
-            hub.close(version.id);
-            return c.json(presentMockup(managedMockup(c, mockup.id)));
-        })
-        .get('/mockups/:id/reviewers', (c) => {
-            const { mockup, version } = managedMockup(c, c.req.param('id'));
-            return c.json(
-                toReviewerSummaries(
+        .get(
+            '/mockups/:id',
+            defineHandler({ param: idParam, response: mockupDetailSchema })((c, { param }) => {
+                const row = managedMockup(c, param.id);
+                return {
+                    ...presentMockup(row),
+                    lastCommentId: lastCommentId(db, row.version.id),
+                };
+            }),
+        )
+        .patch(
+            '/mockups/:id',
+            mockupHandler(async (c, { param }) => {
+                const { mockup, version } = managedMockup(c, param.id);
+                const { archived, ...changes } = await parseJson(c, updateMockupRequestSchema);
+                updateMockup(db, mockup.id, {
+                    ...changes,
+                    // Archiving again keeps the date the work was first concluded.
+                    ...(archived !== undefined && {
+                        archivedAt: archived ? (mockup.archivedAt ?? new Date()) : null,
+                    }),
+                });
+                // Open review spaces stop or resume accepting changes at once.
+                if (archived !== undefined && archived !== !!mockup.archivedAt) {
+                    hub.publish(version.id, { type: 'archived', archived });
+                }
+                return presentMockup(managedMockup(c, mockup.id));
+            }),
+        )
+        .post(
+            '/mockups/:id/share/regenerate',
+            mockupHandler((c, { param }) => {
+                const { mockup, version } = managedMockup(c, param.id);
+                updateMockup(db, mockup.id, { shareToken: randomToken() });
+                // The old link stops at once, also for review spaces left open.
+                hub.close(version.id);
+                return presentMockup(managedMockup(c, mockup.id));
+            }),
+        )
+        .get(
+            '/mockups/:id/reviewers',
+            defineHandler({ param: idParam, response: reviewerSummariesSchema })((c, { param }) => {
+                const { mockup, version } = managedMockup(c, param.id);
+                return toReviewerSummaries(
                     listViewers(db, mockup.id),
                     countThreadsByViewer(db, version.id),
                     lastCommentsByViewer(db, version.id),
-                ),
-            );
-        })
+                );
+            }),
+        )
         .delete('/mockups/:id', async (c) => {
             const { mockup, version } = managedMockup(c, c.req.param('id'));
             deleteMockup(db, mockup.id);
@@ -243,4 +278,12 @@ export function projectRoutes({ db, config, hub }: AppDeps & { hub: Hub }) {
             await cleanUpFiles();
             return c.body(null, 204);
         });
+}
+
+function uploadName(name: unknown, filename: string) {
+    const chosen = typeof name === 'string' && name.trim();
+    return truncate(
+        chosen || filename.replace(/\.html?$/i, '') || 'Untitled mockup',
+        NAME_MAX_LENGTH,
+    );
 }

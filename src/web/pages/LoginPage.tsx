@@ -6,6 +6,7 @@ import { Button } from '../ui/Button.tsx';
 import { CenteredCard } from '../ui/CenteredCard.tsx';
 import { FormError } from '../ui/FormError.tsx';
 import { PasswordField } from '../ui/PasswordField.tsx';
+import { TEXT } from '../ui/styles.ts';
 import { TextField } from '../ui/TextField.tsx';
 
 export function LoginPage() {
@@ -41,9 +42,7 @@ export function LoginPage() {
                     Sign in
                 </Button>
             </form>
-            <p class="mt-4 text-stone-500 text-xs">
-                Forgot your password? Ask an admin for a reset link.
-            </p>
+            <p class={`mt-4 ${TEXT.meta}`}>Forgot your password? Ask an admin for a reset link.</p>
         </CenteredCard>
     );
 }

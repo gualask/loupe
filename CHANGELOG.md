@@ -7,9 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- API clients uploading a new version must include the current version number, thread count and latest comment id from the mockup details
+- A new reviewer reply reopens a resolved thread and puts it back in the editor's Awaiting reply count
+
 ### Fixed
 
-- A comment, deletion or new name that arrives while a review space is still loading its threads no longer disappears until the next change or reload
+- Invalid or oversized version numbers are rejected consistently in review requests and uploads
+- Comments and replies stay pending until the server confirms the submitted comment, even after an incomplete response
+- Loading comment history no longer marks a pending change as saved or hides the offline warning
+- Retrying a post no longer recreates a deleted thread, and late responses no longer undo newer comments, edits, status changes or names
+- Reviewers can send pins, general comments and replies when they open Loupe over plain HTTP outside localhost
+- Unsent pins reopen at the same spot after a reload and become general comment drafts when the version changes
+- Recovered drafts survive further typing and stay in their original box if the browser cannot store the new copy
+- Reviewers who start commenting in two tabs at once keep a single identity and can edit both comments after reloading
+- Editors get a fresh confirmation if the version changes or new feedback arrives during an upload
+- Reviewers see a warning and can retry when comment history fails to load, while new comments keep appearing
+- Review controls and version comparisons catch up after reconnecting or returning to a tab, keeping drafts and scroll position
+- Opening a second tab no longer brings back comments, replies or pins still being sent
+- After an interrupted send or a version change, Loupe checks for saved comments before offering their text again
+- After the first comment is deleted, the side panel shows the visible reply's author and time and credits whoever started the thread
 
 ## [0.2.2] - 2026-11-26
 

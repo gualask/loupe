@@ -1,8 +1,7 @@
 import type { Context } from 'hono';
-import type { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import type { MockupRow } from '../db/mockups.ts';
-import { apiError, parseJson } from '../http.ts';
+import { apiError } from '../http.ts';
 import { createWindowLimiter } from '../rate-limit.ts';
 import type { AppEnv } from '../types.ts';
 import { shareActor, sharedMockup, shownVersion } from './context.ts';
@@ -49,32 +48,23 @@ export function createShareAccess(db: Db) {
         checkNotArchived(row.mockup);
         const actor = shareActor(db, c, row);
         if (!actor) throw apiError(401, 'viewer_required', 'Join the review before commenting.');
-        if (actor.kind === 'viewer') {
-            if (!viewerChanges.take(actor.viewer.id)) {
-                throw apiError(429, 'too_many_requests', 'Too many changes, retry in a minute.');
-            }
+        if (actor.kind === 'viewer' && !viewerChanges.take(actor.viewer.id)) {
+            throw apiError(429, 'too_many_requests', 'Too many changes, retry in a minute.');
         }
         return { row, actor };
     }
 
-    /** `writer` for a change that comes with a body, read first. */
-    async function writerWith<T extends z.ZodType>(c: Context<AppEnv>, schema: T) {
-        const input = await parseJson(c, schema);
-        return { ...writer(c), input };
-    }
-
-    /** The mockup a new reviewer joins, with the request body; archived mockups take none. */
-    async function joiner<T extends z.ZodType>(c: Context<AppEnv>, schema: T) {
-        const input = await parseJson(c, schema);
+    /** Checks a new registration after the route has read the body. */
+    function joiner(c: Context<AppEnv>) {
         const row = sharedMockup(db, c);
         checkNotArchived(row.mockup);
         if (!registrations.take(row.mockup.id)) {
             throw apiError(429, 'too_many_requests', 'Too many new reviewers, retry later.');
         }
-        return { ...row, input };
+        return row.mockup;
     }
 
-    return { currentVersion, writer, writerWith, joiner };
+    return { currentVersion, writer, joiner };
 }
 
 export type ShareAccess = ReturnType<typeof createShareAccess>;

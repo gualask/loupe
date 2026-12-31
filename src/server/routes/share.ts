@@ -1,10 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 import { type Context, Hono } from 'hono';
 import { accepts } from 'hono/accepts';
-import type { SharedMockup } from '../../shared/api/projects.ts';
+import { contentPath, sharePath } from '../../shared/api/paths.ts';
+import { sharedMockupSchema } from '../../shared/api/projects.ts';
 import { sha256 } from '../auth/crypto.ts';
 import { findVersion, listEarlierVersions, type MockupVersionRow } from '../db/mockups.ts';
-import { apiError, parseVersionNumber } from '../http.ts';
+import { apiError, defineHandler, parseVersionNumber } from '../http.ts';
 import { injectBridge, mockupHeaders } from '../mockups/document.ts';
 import { createDocumentCache } from '../mockups/document-cache.ts';
 import { readMockupFile } from '../mockups/files.ts';
@@ -13,27 +14,29 @@ import type { AppDeps, AppEnv } from '../types.ts';
 
 /** Share-link metadata, mounted under /api/s. */
 export function shareApiRoutes({ db, config }: AppDeps) {
-    return new Hono<AppEnv>().get('/:token', (c) => {
-        const row = sharedMockup(db, c);
-        const actor = shareActor(db, c, row);
-        const base = `/s/${row.mockup.shareToken}`;
-        const body: SharedMockup = {
-            mockupId: row.mockup.id,
-            name: row.mockup.name,
-            archived: row.mockup.archivedAt !== null,
-            version: row.version.number,
-            contentUrl: `${base}/content`,
-            permissions: config.mockupPermissions,
-            earlierVersions: listEarlierVersions(db, row).map((version) => ({
-                number: version.number,
-                createdAt: version.createdAt.toISOString(),
-                contentUrl: `${base}/versions/${version.number}/content`,
-            })),
-            me: actor?.author ?? null,
-            canModerate: actor?.kind === 'editor',
-        };
-        return c.json(body);
-    });
+    return new Hono<AppEnv>().get(
+        '/:token',
+        defineHandler({ response: sharedMockupSchema })((c) => {
+            const row = sharedMockup(db, c);
+            const actor = shareActor(db, c, row);
+            const base = sharePath(row.mockup.shareToken);
+            return {
+                mockupId: row.mockup.id,
+                name: row.mockup.name,
+                archived: row.mockup.archivedAt !== null,
+                version: row.version.number,
+                contentUrl: contentPath(base),
+                permissions: config.mockupPermissions,
+                earlierVersions: listEarlierVersions(db, row).map((version) => ({
+                    number: version.number,
+                    createdAt: version.createdAt.toISOString(),
+                    contentUrl: contentPath(`${base}/versions/${version.number}`),
+                })),
+                me: actor?.author ?? null,
+                canModerate: actor?.kind === 'editor',
+            };
+        }),
+    );
 }
 
 // Room for several large mockups, or many small ones, in their plain and compressed forms.
@@ -75,7 +78,7 @@ function bridgeLoader(file: string | undefined) {
 function refuseOutsideFrame(c: Context<AppEnv>) {
     const destination = c.req.header('Sec-Fetch-Dest');
     if (destination === undefined || destination === 'iframe') return undefined;
-    if (destination === 'document') return c.redirect(`/s/${c.req.param('token')}`);
+    if (destination === 'document') return c.redirect(sharePath(c.req.param('token') ?? ''));
     throw apiError(403, 'forbidden', 'A mockup opens only inside its review space.');
 }
 
@@ -111,8 +114,8 @@ export function shareContentRoutes(deps: AppDeps & { bridgeFile?: string }) {
     // Access is checked on every request: the browser revalidates its copy (no-cache), so a
     // regenerated link stops serving it.
     return new Hono<AppEnv>()
-        .get('/:token/content', (c) => serve(c, sharedMockup(deps.db, c).version))
-        .get('/:token/versions/:number/content', (c) => {
+        .get(contentPath('/:token'), (c) => serve(c, sharedMockup(deps.db, c).version))
+        .get(contentPath('/:token/versions/:number'), (c) => {
             const { mockup } = sharedMockup(deps.db, c);
             const number = parseVersionNumber(c.req.param('number'));
             const version =

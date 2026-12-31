@@ -13,7 +13,7 @@ them, together and in real time. Reviewers need no account, and no email server 
 ## Features
 
 - Pins anchored to page elements, picked with an inspector-style element selector
-- General comments, threads, resolve and reopen
+- Threads for pins and general comments that reopen when a reviewer replies after resolution
 - Anonymous reviewers, with no sign-up prompt: generated names they can change, colors and live presence
 - New versions on the same link, each starting a fresh round of feedback
 - Each reviewer listed to editors with their open and resolved comments

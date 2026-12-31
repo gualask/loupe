@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
-import type { User } from '../../shared/api/auth.ts';
-import { ApiError, api, errorMessage, handleSignedOut } from './api.ts';
+import { type User, userSchema } from '../../shared/api/auth.ts';
+import { ApiError, api, errorMessage, handleSignedOut, noContent } from './api.ts';
 
 /** The login page, which brings the user back to `next` once signed in. */
 export const loginPath = (next: string) => `/login?next=${encodeURIComponent(next)}`;
@@ -35,7 +35,7 @@ handleSignedOut(() => {
     currentUser.value = null;
 });
 
-const fetchUser = () => api.get<User>('/auth/me');
+const fetchUser = () => api.get('/auth/me', userSchema);
 
 export async function loadSession() {
     sessionError.value = undefined;
@@ -65,10 +65,10 @@ export function watchSession() {
 }
 
 export async function login(username: string, password: string) {
-    currentUser.value = await api.post<User>('/auth/login', { username, password });
+    currentUser.value = await api.post('/auth/login', userSchema, { username, password });
 }
 
 export async function logout() {
-    await api.post('/auth/logout');
+    await api.post('/auth/logout', noContent);
     currentUser.value = null;
 }

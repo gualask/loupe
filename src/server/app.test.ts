@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
-import { createTestApp } from './test-utils.ts';
+import * as accounts from './auth/accounts.ts';
+import { createTestApp, setUpAdmin } from './test-utils.ts';
 
 describe('createApp', () => {
     const { app } = createTestApp();
@@ -21,6 +22,57 @@ describe('createApp', () => {
             error: 'not_found',
             message: 'Not found: it may have been deleted, or the link changed.',
         });
+    });
+
+    it('returns the API error contract for malformed JSON and invalid fields', async () => {
+        const res = await app.request('/api/auth/login', {
+            method: 'POST',
+            headers: { origin: 'http://loupe.test', 'content-type': 'application/json' },
+            body: '{',
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+            error: 'invalid_request',
+            message: 'Invalid request body.',
+        });
+
+        const admin = await setUpAdmin(createTestApp());
+        const blank = await admin.post('/api/projects', { name: ' ' });
+        expect(blank.status).toBe(400);
+        expect(blank.body).toEqual({
+            error: 'invalid_request',
+            message: '✖ Required\n  → at name',
+        });
+        expect((await admin.get('/api/projects')).body).toEqual([]);
+    });
+
+    it('strips extra response fields and keeps invalid output out of the response and logs', async () => {
+        const admin = await setUpAdmin(createTestApp());
+        const user = {
+            id: 'user-id',
+            username: 'admin',
+            displayName: 'Admin',
+            role: 'admin' as const,
+        };
+        const extra = { ...user, secret: 'private' };
+        const present = vi
+            .spyOn(accounts, 'toUser')
+            .mockReturnValueOnce(extra)
+            .mockReturnValueOnce({ ...extra, id: '' });
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            expect((await admin.get('/api/auth/me')).body).toEqual(user);
+            const invalid = await admin.get('/api/auth/me');
+            expect(invalid.status).toBe(500);
+            expect(invalid.body).toEqual({
+                error: 'internal_error',
+                message: 'The server had a problem. Retry later.',
+            });
+            expect(log.mock.calls).toEqual([['Invalid API response', 'GET', '/api/auth/me']]);
+        } finally {
+            log.mockRestore();
+            present.mockRestore();
+        }
     });
 
     it('restricts what the app may load and who may frame it', async () => {

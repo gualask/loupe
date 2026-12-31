@@ -58,7 +58,8 @@ export function toReviewerSummaries(
 ): ReviewerSummary[] {
     const summaries = viewers.map((viewer) => {
         const counts = threadCounts.filter((t) => t.viewerId === viewer.id);
-        const countOf = (status: string) => counts.find((t) => t.status === status)?.n ?? 0;
+        const countOf = (status: Thread['status']) =>
+            counts.find((t) => t.status === status)?.n ?? 0;
         const comments = lastComments.find((c) => c.viewerId === viewer.id);
         const times = [comments?.written, comments?.edited]
             .filter((at): at is Date => !!at)

@@ -33,7 +33,7 @@ export function ItemList<T>({
     return (
         <div class={`overflow-hidden ${CARD_CLASS}`} style={{ '--item-grid': tracks }}>
             <div
-                class={`hidden border-stone-100 border-b bg-stone-50 px-5 py-2 font-medium text-stone-500 text-xs lg:grid lg:grid-cols-(--item-grid) ${COLUMN_GAP}`}
+                class={`hidden border-stone-100 border-b bg-stone-50 px-5 py-2 font-medium ${TEXT.meta} lg:grid lg:grid-cols-(--item-grid) ${COLUMN_GAP}`}
             >
                 <span>{label}</span>
                 {columns.map((column) => (

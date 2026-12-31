@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import type { SharedMockup } from '../shared/api/projects.ts';
 import type { Author, Comment, Thread } from '../shared/api/reviews.ts';
@@ -48,7 +49,7 @@ export const SHARED: SharedMockup = {
 /** A comment by Ann on `threadId`. */
 export function comment(threadId: string, body: string, changes: Partial<Comment> = {}): Comment {
     return {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         threadId,
         author: ANN,
         body,

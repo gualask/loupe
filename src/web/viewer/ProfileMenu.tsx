@@ -2,8 +2,10 @@ import { IconKeyboard, IconLogout, IconPencil, IconUserCircle, IconX } from '@ta
 import type { Author } from '../../shared/api/reviews.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { Badge } from '../ui/Badge.tsx';
+import { Button } from '../ui/Button.tsx';
+import { IconButton } from '../ui/IconButton.tsx';
 import { Menu, type MenuItem } from '../ui/Menu.tsx';
-import { ICON } from '../ui/styles.ts';
+import { ICON, TEXT } from '../ui/styles.ts';
 import { SHORTCUTS } from './shortcuts.ts';
 
 // Touch screens usually have no keyboard to use the shortcuts with.
@@ -79,7 +81,7 @@ export function ProfileMenu({
                     ) : (
                         <>
                             <p class="font-medium text-sm text-stone-900">Guest</p>
-                            <p class="text-stone-500 text-xs">Not commenting yet</p>
+                            <p class={TEXT.meta}>Not commenting yet</p>
                         </>
                     )
                 }
@@ -97,29 +99,41 @@ export function ProfileMenu({
         <div class="md:relative">
             {avatar}
             {hint && me ? (
-                <div
-                    role="status"
-                    class="absolute inset-x-2 top-full z-30 mt-2 rounded-lg bg-stone-900 p-3 text-white text-xs shadow-lg md:inset-x-auto md:right-0 md:w-64"
-                >
-                    <span class="absolute -top-1 right-3 hidden size-2 rotate-45 bg-stone-900 md:block" />
-                    <div class="flex items-start gap-2">
-                        <p class="flex-1">
-                            You are commenting as <strong>{me.displayName}</strong>. Add your name
-                            so others recognize you in comments and pins.
-                        </p>
-                        <button type="button" aria-label="Dismiss" onClick={onDismissHint}>
-                            <IconX size={ICON.sm} />
-                        </button>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={onName}
-                        class="mt-2 rounded-md bg-white px-2 py-1 font-medium text-stone-900"
-                    >
-                        Add your name
-                    </button>
-                </div>
+                <NameHint name={me.displayName} onName={onName} onDismiss={onDismissHint} />
             ) : null}
+        </div>
+    );
+}
+
+function NameHint({
+    name,
+    onName,
+    onDismiss,
+}: {
+    name: string;
+    onName: () => void;
+    onDismiss: () => void;
+}) {
+    return (
+        <div
+            role="status"
+            class="absolute inset-x-2 top-full z-30 mt-2 rounded-lg bg-stone-900 p-3 text-white text-xs shadow-lg md:inset-x-auto md:right-0 md:w-64"
+        >
+            <span class="absolute -top-1 right-3 hidden size-2 rotate-45 bg-stone-900 md:block" />
+            <div class="flex items-start gap-2">
+                <p class="flex-1">
+                    You are commenting as <strong>{name}</strong>. Add your name so others recognize
+                    you in comments and pins.
+                </p>
+                <IconButton label="Dismiss" variant="inverse" onClick={onDismiss}>
+                    <IconX size={ICON.sm} />
+                </IconButton>
+            </div>
+            <div class="mt-2">
+                <Button variant="secondary" size="sm" onClick={onName}>
+                    Add your name
+                </Button>
+            </div>
         </div>
     );
 }

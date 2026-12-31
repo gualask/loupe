@@ -1,17 +1,16 @@
 import { IconUpload } from '@tabler/icons-preact';
 import { useState } from 'preact/hooks';
 import { useLocation, useRoute } from 'preact-iso';
-import type { Mockup, ProjectDetail } from '../../shared/api/projects.ts';
+import { type Mockup, projectDetailSchema } from '../../shared/api/projects.ts';
 import { AppShell } from '../components/AppShell.tsx';
 import { HtmlFileButton } from '../components/HtmlFileButton.tsx';
 import { MockupList } from '../components/MockupList.tsx';
 import { ProjectDialog } from '../components/ProjectDialog.tsx';
 import { ProjectMenu } from '../components/ProjectMenu.tsx';
-import { api } from '../lib/api.ts';
 import { useAction } from '../lib/form.ts';
 import { deleteMockup, setArchived, uploadMockup } from '../lib/mockups.ts';
 import { deleteProject } from '../lib/projects.ts';
-import { useResource } from '../lib/resource.ts';
+import { useApiResource } from '../lib/resource.ts';
 import { signedInUser } from '../lib/session.ts';
 import { workspaceHref } from '../lib/workspaces.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
@@ -24,7 +23,7 @@ export function ProjectPage() {
     const { params } = useRoute();
     const { route } = useLocation();
     const me = signedInUser();
-    const resource = useResource(`/projects/${params.id}`, api.get<ProjectDetail>);
+    const resource = useApiResource(`/projects/${params.id}`, projectDetailSchema);
     const [editing, setEditing] = useState(false);
     // Uploads and the changes made from the page or its rows, one at a time.
     const action = useAction();

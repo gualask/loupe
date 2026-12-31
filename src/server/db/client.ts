@@ -4,19 +4,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-sqlite';
 import { migrate } from 'drizzle-orm/node-sqlite/migrator';
+import type { Config } from '../config.ts';
 
 const migrationsFolder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
 
 export type Db = ReturnType<typeof openDb>;
 
-/** Opens Loupe's database inside the data directory. */
-export function openDataDb(dataDir: string) {
-    return openDb(path.join(dataDir, 'loupe.db'));
-}
-
-/** Opens the SQLite database (`:memory:` for tests) and applies pending migrations. */
-export function openDb(file: string) {
-    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+/** Opens Loupe's database in its data directory (`:memory:` for tests) and applies migrations. */
+export function openDb(target: Pick<Config, 'dataDir'> | ':memory:') {
+    const file = target === ':memory:' ? target : path.join(target.dataDir, 'loupe.db');
+    if (target !== ':memory:') mkdirSync(target.dataDir, { recursive: true });
     const client = new DatabaseSync(file, { enableForeignKeyConstraints: true });
     client.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     const db = drizzle({ client });

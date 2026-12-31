@@ -23,6 +23,18 @@ const RULES: { rule: string; pattern: RegExp; allowedIn?: string[] }[] = [
         allowedIn: ['ui/styles.ts'],
     },
     { rule: 'text takes stone-900, stone-600 or stone-500', pattern: /\btext-stone-(700|800)\b/ },
+    {
+        rule: 'metadata text and warning colors come from the scale',
+        pattern: /\b(text-stone-500\s+text-xs|text-xs\s+text-stone-500|(?:text|bg)-amber-\d+)\b/,
+        allowedIn: ['ui/styles.ts'],
+    },
+    {
+        rule: 'secondary text comes from TEXT',
+        pattern: /\b(text-sm\s+text-stone-600|text-stone-600\s+text-sm)\b/,
+        allowedIn: ['ui/styles.ts'],
+    },
+    { rule: 'colored labels use medium weight', pattern: /\bfont-semibold\s+text-white\b/ },
+    { rule: 'disabled names stay readable', pattern: /\btext-stone-400\s+line-through\b/ },
     { rule: 'dividers inside a surface are stone-100', pattern: /\bdivide-stone-(?!100\b)\d+/ },
     {
         rule: 'only dialogs cast the strongest shadow',

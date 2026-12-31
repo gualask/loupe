@@ -9,7 +9,7 @@ import { ICON, TEXT } from './styles.ts';
 // Fast loads finish before the spinner shows, so it does not flash.
 const SPINNER_DELAY_MS = 300;
 
-function Spinner() {
+export function Spinner() {
     const [shown, setShown] = useState(false);
     useEffect(() => {
         const timer = setTimeout(() => setShown(true), SPINNER_DELAY_MS);
@@ -35,7 +35,7 @@ export function LoadStatus<T>({ resource, missing }: { resource: Resource<T>; mi
 }
 
 /** Why something could not be loaded, with a retry. */
-function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
     return (
         <div class="flex flex-col items-start gap-3">
             <FormError message={message} />

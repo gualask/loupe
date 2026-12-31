@@ -1,5 +1,6 @@
 import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
+import { DISPLAY_NAME_MAX_LENGTH } from '../../shared/api/reviews.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog, DialogActions } from '../ui/Dialog.tsx';
 import { FormDialog } from '../ui/FormDialog.tsx';
@@ -10,10 +11,12 @@ import { SHORTCUTS } from './shortcuts.ts';
 /** The viewer's display name, shown next to their comments; the parent closes it on success. */
 export function NameDialog({
     current,
+    canRename,
     onSubmit,
     onClose,
 }: {
     current: string;
+    canRename: boolean;
     onSubmit: (displayName: string) => Promise<void>;
     onClose: () => void;
 }) {
@@ -23,14 +26,14 @@ export function NameDialog({
         <FormDialog
             title="Your name"
             submitLabel="Save"
-            canSubmit={name.trim() !== ''}
+            canSubmit={canRename && name.trim() !== ''}
             onSubmit={() => onSubmit(name)}
             onClose={onClose}
         >
             <TextField
                 label="Name"
                 hint="Shown next to your comments and pins to everyone with this link. It is not verified."
-                maxLength={60}
+                maxLength={DISPLAY_NAME_MAX_LENGTH}
                 value={name}
                 onInput={(e) => setName(e.currentTarget.value)}
                 // Typing replaces the current name, often a generated one.

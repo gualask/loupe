@@ -3,6 +3,13 @@
 @import "tailwindcss" source(".");
 
 @layer base {
+    /* Use the same breakpoint as the comments panel's md:static layout. */
+    :root {
+        @variant max-md {
+            --review-panel-overlay: 1;
+        }
+    }
+
     body {
         @apply bg-stone-50 text-stone-900;
     }

@@ -4,7 +4,7 @@ Loupe is a self-hosted tool for reviewing HTML mockups. An editor uploads a self
 file, shares a link, and viewers leave pinned comments on precise elements of the page. Everyone
 with the link sees the same shared space in real time.
 
-Status: pre-release. This document describes the MVP and the planned roadmap.
+This document describes the current behavior and the planned roadmap.
 
 ## 1. Roles
 
@@ -34,11 +34,12 @@ User ──owns──▶ Project ──contains──▶ Mockup ──has──�
   (§6).
 - **Viewer**: an anonymous participant of a single mockup, with display name and color. A viewer
   belongs to the mockup, not to a version, so they keep their identity across versions.
-- **Thread**: either a **pin** (anchored to a DOM element) or a **general** comment. Has a status:
-  `open` while something is left to do, `resolved` once an editor closed it. A version needs no
-  more work when none of its threads is open. An open thread **awaits reply** while its latest
-  visible comment is a viewer's: a new pin or comment, or an answer to an editor. Archived
-  mockups have none, since they accept no replies.
+- **Thread**: either a **pin** (anchored to a DOM element) or a **general** comment. A thread
+  starts `open`. An editor can mark it `resolved` or reopen it. When a viewer replies to a
+  resolved thread, Loupe reopens it and counts it among the threads awaiting reply. Replies
+  from editors and edits by anyone leave the status unchanged. A version needs no more work
+  when none of its threads is open. An open thread **awaits reply** while its latest visible
+  comment is a viewer's. Archived mockups accept no replies and have no threads awaiting reply.
 - **Comment**: a message inside a thread. The first comment is the thread's body; the rest are
   replies from viewers or editors. A deleted comment is blanked but keeps its place; a thread left
   without any visible comment is deleted.
@@ -49,17 +50,20 @@ User ──owns──▶ Project ──contains──▶ Mockup ──has──�
 |---|---|
 | `users` | `id`, `username` (unique), `display_name`, `password_hash`, `role` (`admin`/`editor`), `created_at`, `disabled_at` |
 | `sessions` | `id_hash`, `user_id`, `created_at`, `expires_at`, `last_seen_at` |
-| `account_tokens` | `id`, `token_hash`, `kind` (`setup`/`invite`/`reset`), `role` (invite), `user_id` (reset), `created_by` (invite), `created_at`, `expires_at` |
+| `account_tokens` | `id`, `token_hash`, `kind` (`setup`/`invite`/`reset`), `role` (setup or invite), `user_id` (reset), `created_by` (invite), `created_at`, `expires_at` |
 | `projects` | `id`, `owner_id`, `name`, `description`, `created_at` |
 | `mockups` | `id`, `project_id`, `name`, `share_token`, `archived_at`, `current_version_id`, `created_by`, `created_at` |
 | `mockup_versions` | `id`, `mockup_id`, `number`, `sha256`, `size_bytes`, `original_filename`, `external_refs` (JSON), `pin_count`, `uploaded_by`, `created_at` |
 | `viewers` | `id`, `mockup_id`, `key_hash`, `display_name`, `color_index`, `created_at` |
 | `threads` | `id`, `version_id`, `kind` (`pin`/`general`), `number` (pins only), `anchor` (JSON, pins only), `status`, `resolved_by`, `resolved_at`, `author_viewer_id` \| `author_user_id`, `created_at` |
+| `deleted_threads` | `id`, `version_id`, `first_comment_id`, `author_viewer_id` \| `author_user_id` |
 | `comments` | `id`, `thread_id`, `author_viewer_id` \| `author_user_id`, `body`, `created_at`, `edited_at`, `deleted_at` |
 
-IDs are random UUIDs (`crypto.randomUUID()`). Secrets (share tokens, viewer keys, account tokens,
-session ids) are 256-bit random values encoded as base64url; only their SHA-256 hash is stored,
-except `share_token`, which must be shown again to the editor.
+IDs are random UUIDs (version 4). When `crypto.randomUUID()` is unavailable, e.g. over plain HTTP,
+the web app uses `crypto.getRandomValues()` to generate them for threads, comments and drafts in
+flight. Secrets (share tokens, viewer keys, account tokens, session ids) are 256-bit random
+values encoded as base64url. Only their SHA-256 hash is stored, except `share_token`, which must
+be shown again to the editor.
 
 ## 3. Authentication (admins & editors)
 
@@ -219,14 +223,23 @@ mockup code cannot tamper with it.
 - Opening a share link asks for nothing: anyone can read the mockup and its threads. The first
   change (pin, comment, reply, review) registers the viewer under a generated name such as
   "Anonymous Fox", or under the name they chose on an earlier mockup.
-- Viewers change their name from the profile menu in the header while the mockup accepts comments; the new name shows
-  on all their threads and comments. The chosen name is remembered by the browser (`localStorage`) and used when they
-  join other mockups. Names need not be unique.
+- Viewers can change their name from the profile menu while the mockup accepts comments.
+  The new name appears on all their threads and comments. The browser remembers it in
+  `localStorage` for other mockups. A late confirmation cannot replace a newer live name
+  in the profile or the saved preference. Names need not be unique.
 - After a viewer joins under a generated name, a hint below their avatar invites them, once per
   browser, to add their own; closing it or choosing a name stops it for good.
 - The browser stores a secret **viewer key** per mockup in `localStorage` and sends it in the
   `X-Loupe-Viewer` header; the server stores its hash. The key authorizes editing and deleting
   the viewer's own comments. Without a key, the threads can still be read.
+- Tabs of the same browser profile on the same origin take turns registering a viewer for a
+  mockup, including when choosing a name is the first action. Each tab checks for a key left
+  by another tab before registering. Open tabs verify a new key with the server and reconnect
+  the event stream as that viewer without reloading. They check again on focus.
+- Registration uses a Web Lock per mockup where available. On plain HTTP a temporary IndexedDB
+  record coordinates tabs and expires if the tab holding it closes. It contains no viewer key.
+  When site storage is blocked, commenting still works on the current page, but the browser
+  cannot remember the viewer across tabs or reloads.
 - Each viewer gets a color from a fixed 12-color palette, assigned in order of arrival
   (`color_index = viewers on this mockup mod 12`). Editors use a distinct neutral style with an
   "Editor" badge.
@@ -254,7 +267,8 @@ while pins are hidden.
 
 Pins are numbered 1, 2, 3… per version in order of creation. A number is never reused: the
 version counts every pin placed (`pin_count`), so deleting pin 2 leaves pin 3 as it was and the
-next pin is 4. Until the server confirms a new pin, the client shows it with the next number.
+next pin is 4. Until the server confirms a new pin, the client estimates its number from the
+highest remaining pin. The estimate can be lower if the last pin was deleted.
 
 ## 5. Viewer experience
 
@@ -269,7 +283,14 @@ next pin is 4. Until the server confirms a new pin, the client shows it with the
   opens nothing.
 - **Side panel**: the threads, filtered by Open / Mine / Resolved / All, with orphaned pins
   marked, and for editors the threads that await their reply (§2). Editors can open it
-  filtered to one viewer (`?viewer=<id>`).
+  filtered to one viewer (`?viewer=<id>`). Each preview shows the first visible comment with
+  its author's name and the time it was posted. If someone else started the thread, a separate
+  line names that person. Mine, the viewer filter and the pin color always follow the person
+  who started the thread. Deleting a comment leaves the pin number unchanged.
+  The panel shows a spinner while the list loads.
+  Only a successful load shows the open count or an empty list message. If loading fails,
+  the panel offers Retry and its header button shows a warning even when the panel is closed.
+  Previously loaded comments and live updates stay visible throughout.
 - **Narrower screens**: below 1024 px the review actions show icons only and the viewport switcher
   and the comparison button are hidden. Below 768 px (e.g. phones) the side panel covers the
   mockup instead of sitting beside it, starts closed and closes when a thread opens or a pin or
@@ -291,8 +312,11 @@ next pin is 4. Until the server confirms a new pin, the client shows it with the
   earlier version is read-only: no pins or comments, only the shortcuts work inside it. Opening
   or closing it does not reload the current version, and it closes at once if an editor deletes
   the version shown.
-- **Moderation**: only editors resolve and reopen threads; authors edit their own comments;
-  authors and editors delete them. Archived mockups accept no review changes from anyone (§6).
+- **Moderation**: only editors can change thread status manually. On a resolved thread, viewers
+  see "Replying will reopen this thread." above the reply box, including before they join. If
+  an editor resolves a thread while a viewer is typing, the notice appears and the draft stays
+  in place. Authors edit their own comments. Authors and editors can delete them. Archived
+  mockups accept no review changes from anyone (§6).
 - **Shortcuts**: `P` pin, `C` comment, `H` hide pins (which also closes an open pin's thread),
   `Esc` cancel, `?` help.
 - **Mockup notices**, below the header and dismissible: the address of the latest link that
@@ -304,16 +328,55 @@ next pin is 4. Until the server confirms a new pin, the client shows it with the
 
 ### 5.1 Saving
 
-Comments are discrete actions, so there is no keystroke autosave. Every action (create, reply,
-edit, delete, resolve) is sent immediately with optimistic UI and a small status indicator:
+Loupe sends a comment to the server only when its author submits it. Every action (create,
+reply, edit, delete, resolve) is sent immediately with optimistic UI and a small status indicator:
 "Saving…" → "Saved ✓", or "Offline — retrying" with automatic retry, also while the server
-answers with a 5xx error (e.g. a proxy's 502 while Loupe restarts). Actions are sent one at a
-time, in order, so a reply never reaches the server before its thread. Clients generate thread
-and comment ids, including a thread's first comment, so a retried request is answered with what
-it already created. When the server rejects an action (4xx), the error is shown, its text goes
-back into its box, and the threads are reloaded once no other action is pending. Unsent replies
-and general comments are kept in `localStorage` per thread until the server has saved them, and
-restored on reload; a box reopened while its text is being sent starts empty.
+answers with a 5xx error (e.g. a proxy's 502 while Loupe restarts). The indicator follows pending
+writes independently of the comment history loading. Actions are sent one at a time, in order,
+so a reply never reaches the server before its thread. Clients generate thread
+and comment ids. A retried creation returns the existing thread. Reusing its id with a different
+first comment id returns `409 conflict`. When the server rejects a change (4xx), the error is
+shown, its text goes back into its box, and the threads reload once no other action is pending.
+
+When a thread loses its last visible comment, Loupe keeps only the ids of its version, thread,
+first comment and author until that version is deleted. A retry of that creation by the same
+author returns `410 thread_deleted`. This confirms that the comment was saved and later removed.
+The browser clears the pending draft and removes the thread even if it missed the live deletion.
+
+When a viewer replies to a resolved thread, the server saves the reply and reopens the thread
+in one transaction, clearing `resolved_at` and `resolved_by`. The response and the live event
+both include the updated thread. Retrying the same reply id preserves any later resolution.
+
+A new comment or reply stays pending until the response contains its thread and comment ids.
+An incomplete or invalid confirmation triggers a retry with the same ids. A valid confirmation
+clears the submitted draft and replaces the optimistic thread only if that copy is still current.
+A later local change, live update or reload takes precedence, so a delayed confirmation cannot
+restore a deleted thread or undo newer feedback.
+
+The browser keeps unsent text in `localStorage` as the reviewer types, until the server saves it.
+Replies and general comments return to their boxes on reload. A box reopened while its text is
+being sent starts empty. When rejected or recovered text reaches an open box, it appears once
+below any new typing and stays there through the next edit. For a new pin the browser also
+keeps the anchor, version number and thread id. On reload of the same version, each draft
+reopens at its anchor unless the thread list already includes that id. Sending successfully,
+clearing the text or cancelling the pin with Cancel or Esc removes its draft.
+
+When sending a general comment, reply or pin, the browser keeps a separate record under the
+comment id used for the request, with its text, target and version. The sending tab holds a
+lock for that id through retries. Other tabs leave the record alone until the sender finishes
+or closes. The lock uses the same Web Locks and IndexedDB fallback as registration (§4.3).
+If both are blocked but local storage works, the sender renews an expiry on the record.
+
+The sender removes the record on success and restores rejected text to its box. If a retry
+returns `409 version_changed`, the first attempt may have succeeded before the upload. The
+sender leaves the record for verification, just as if it had closed before receiving an answer.
+A tab with the review open checks the original version's threads for that comment id (or the
+pin's thread id). A failed check retries with backoff. Only a missing submission is offered
+again, alongside any newer typing. Pins keep their position on the same version. Text
+from an older version or a missing thread goes into the general box (§5.3). Recovery never
+submits a comment. If a thread is open or a reviewer is placing a pin, the next recovered
+draft waits until they finish. Moving text into another box clears the original only after
+the browser stores the new copy.
 
 ### 5.2 Real time
 
@@ -326,9 +389,25 @@ version, which review spaces stop offering for comparison.
 Loupe runs as a single process, so an in-memory pub/sub hub is sufficient. The client reads the
 stream with `fetch`, so it can send the viewer key, reconnects with backoff, and refetches the
 threads on every (re)connection instead of replaying missed events, once its pending actions
-are saved so the refetch does not hide them. Events that arrive during the refetch apply at once
-and again on its answer, which may have been read before them. The stream sends a heartbeat every 25 seconds
-and `X-Accel-Buffering: no`, so proxies neither drop it as idle nor hold events back.
+are saved so the refetch does not hide them. If the first connection fails, the client requests
+the list while the stream retries. Retry in the side panel reloads just the list and also waits
+for pending changes. Only the latest request can replace the list or report a failure. Events
+that arrive during the refetch apply at once and again on its answer, which may have been read
+before them.
+
+On each connection, including the first, the client checks the share link again after subscribing.
+It also checks when the tab becomes visible or regains focus, using the same request that checks
+the reviewer's identity. This recovers missed archive and unarchive events, removes deleted
+versions from comparison and closes a comparison showing a deleted version. Archiving makes an
+open edit read-only and unarchiving restores it with its text. A newer version triggers the notice
+in §5.3. The displayed document, scroll position and drafts stay in place.
+
+The link check runs independently of comments and pending saves. A transient failure retries with
+backoff. A newer check supersedes an older one, and live changes received during a check take
+precedence over its response.
+
+The stream sends a heartbeat every 25 seconds and `X-Accel-Buffering: no`, so proxies neither
+drop it as idle nor hold events back.
 Regenerating the link or deleting the mockup or its project ends its open streams at once. As
 a safety net, each version also checks its link at every heartbeat, with one lookup for all its
 streams, and ends those whose link no longer serves it. A 4xx answer on reconnection is final:
@@ -337,19 +416,21 @@ offers to retry if the server cannot be reached).
 
 ### 5.3 New versions
 
-The review space sends the number of the version it shows in the `X-Loupe-Version` header; a
-value that is not a version number answers `400 invalid_request`. Changes and the event stream
+Version numbers in paths, headers and uploads are positive decimal integers without leading
+zeros, up to JavaScript's largest safe integer. The review space sends the displayed version
+in `X-Loupe-Version`. An invalid header returns `400 invalid_request`. Changes and the event stream
 are accepted only for the current version; for an older one the server answers
 `409 version_changed`. Reading the threads of the version shown still works, so the client can
 reload them after a rejected change. Open streams of the previous version end as soon as the
 new one is uploaded, and the reconnection is refused the same way.
 
-On `version_changed` the review space stops accepting changes and shows "A new version of this
-mockup is available · Reload" instead of an error, also where replies are written.
-Reloading the page shows the current version, with the same viewer. Unsent text is not lost: the
-text of a rejected pin is set aside in the general comment draft, a rejected general comment
-stays in it, and after the reload the reply drafts of threads no longer listed join it too. The
-general comment box then opens with that text and a note asking to send, edit or discard it.
+On `version_changed` the review space stops accepting changes. It shows a notice that a new
+version is available with a Reload button, including where replies are written.
+Reloading the page shows the current version with the same viewer. The text of each unsent pin
+from an earlier version joins the general comment draft once, without its anchor. This includes
+pins still being written and pins rejected just before the reload. Replies to threads no longer
+listed join the same draft. The general comment box opens with the combined text for the
+reviewer to edit, send or discard. Nothing is sent automatically.
 
 ## 6. Editor experience
 
@@ -378,8 +459,13 @@ general comment box then opens with that text and a note asking to send, edit or
   current version on the same share link; viewers keep their identity, and threads and activity
   counts start again from zero. Threads of earlier versions stay stored but are not shown in the
   MVP (the versions themselves can be compared, §5), so the upload first reloads the activity of
-  the current version and asks for confirmation when it has threads (from viewers or editors). A
-  file identical to the current version is refused (`409 same_file`).
+  the current version and asks for confirmation when it has threads (from viewers or editors).
+  The server checks the version number, total open and resolved threads and latest visible
+  comment id in the transaction that publishes the file. A new reply changes this id even when
+  the thread count stays the same. A mismatch leaves the current version and its review space
+  intact (`409 stale_upload`). The page refreshes the preview and feedback and keeps the selected
+  file. Each retry requires explicit confirmation, even when the replacement version has no
+  threads. A file identical to the current version is refused (`409 same_file`).
 - **Earlier versions**: the actions menu of a mockup, on its page or its row, lists them, latest
   first, with their upload time and file name, from version 2 on. Editors delete one that should
   no longer be seen (e.g. it showed wrong data), with its threads, after a confirmation; its file
@@ -412,8 +498,8 @@ general comment box then opens with that text and a note asking to send, edit or
   the link is not recorded, so editors never learn when a viewer only looked.
   The list scrolls on its own beside the share link, which stays in reach; on narrow screens it
   shows the first rows and the rest on request. Viewers of earlier versions stay listed,
-  without feedback until they comment on the current one. Selecting a viewer opens the mockup
-  filtered to their pins.
+  without feedback until they comment on the current one. Selecting a viewer opens the review space
+  filtered to the threads they started, including general comments (§5).
 - **Moderation**: reply to any thread, resolve/reopen, delete any comment.
 
 Every page, the review space included, names the browser tab after what it shows (e.g.
@@ -434,8 +520,8 @@ All settings are environment variables prefixed with `LOUPE_`, validated at star
 - **Runtime**: Node.js ≥ 26.13, an LTS release with native Argon2id; the Docker image, CI and
   `.nvmrc` use the exact release. Server TypeScript runs directly through Node's type
   stripping; no server build step.
-- **Server**: Hono on `@hono/node-server`; Zod validation; Drizzle ORM on `node:sqlite`;
-  migrations generated by drizzle-kit and applied at startup.
+- **Server**: Hono 5 on `@hono/node-server` with Zod validation and Drizzle ORM on `node:sqlite`.
+  Drizzle Kit generates the migrations, which Loupe applies at startup.
 - **Web app**: Preact + `@preact/signals`, `preact-iso` router, Tailwind CSS 4, built by Vite and
   served as static files by the same Hono process.
 - **Bridge**: a separate Vite IIFE build, inlined into served mockups.
@@ -452,6 +538,24 @@ All settings are environment variables prefixed with `LOUPE_`, validated at star
   Node.js script.
 
 ### 8.1 HTTP surface (sketch)
+
+Send JSON bodies with `Content-Type: application/json`. The server validates successful JSON
+responses with Hono's `defineHandler` and the schemas in `src/shared/api`. The web app checks
+incoming JSON against the same schemas before updating state. Invalid requests return
+`400 invalid_request` with a message. Invalid server output returns `500 internal_error`
+without the payload. Clients use the `error` field for decisions and display `message`.
+An invalid event closes the stream and triggers reconnection and a fresh load (§5.2).
+
+For the first upload, `POST /api/projects/:id/mockups` accepts a multipart `file` and an
+optional `name`. A missing or blank name defaults to the file name without its HTML extension.
+
+For a version upload, first fetch `GET /api/mockups/:id`. The response includes
+`lastCommentId`, the latest visible comment's id or `null`. Submit `file` and three text fields
+as multipart form data to `POST /api/mockups/:id/versions`. Set `expectedVersion` to
+`version.number`, `expectedThreads` to the sum of `activity.openThreads` and
+`activity.resolvedThreads`, and `expectedLastCommentId` to `lastCommentId` or the empty string
+when it is null. Missing or malformed fields return `400 invalid_request`. On `409 stale_upload`,
+fetch the current details and ask the editor again before resubmitting.
 
 ```
 GET  /healthz

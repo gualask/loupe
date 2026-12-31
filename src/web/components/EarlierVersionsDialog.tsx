@@ -1,10 +1,10 @@
 import { IconTrash } from '@tabler/icons-preact';
-import type { Mockup, MockupVersion } from '../../shared/api/projects.ts';
-import { api } from '../lib/api.ts';
+import { uploadPaths } from '../../shared/api/paths.ts';
+import { type Mockup, mockupVersionsSchema } from '../../shared/api/projects.ts';
 import { useAction } from '../lib/form.ts';
 import { uploadedFrom } from '../lib/format.ts';
 import { deleteVersion } from '../lib/mockups.ts';
-import { useResource } from '../lib/resource.ts';
+import { useApiResource } from '../lib/resource.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog, DialogActions } from '../ui/Dialog.tsx';
 import { FormError } from '../ui/FormError.tsx';
@@ -23,7 +23,7 @@ export function EarlierVersionsDialog({
     mockup: Mockup;
     onClose: () => void;
 }) {
-    const resource = useResource(`/mockups/${mockup.id}/versions`, api.get<MockupVersion[]>);
+    const resource = useApiResource(uploadPaths.version(mockup.id), mockupVersionsSchema);
     const action = useAction();
 
     const remove = (number: number) =>

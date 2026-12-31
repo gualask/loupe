@@ -1,6 +1,11 @@
 import { IconCheck, IconPencil, IconRotate, IconTrash, IconX } from '@tabler/icons-preact';
-import { useState } from 'preact/hooks';
-import { type Comment, sameAuthor, type Thread } from '../../shared/api/reviews.ts';
+import { useMemo, useState } from 'preact/hooks';
+import {
+    type Comment,
+    replyReopensThread,
+    sameAuthor,
+    type Thread,
+} from '../../shared/api/reviews.ts';
 import { AuthorName, Avatar } from '../components/Avatar.tsx';
 import { confirmDialog } from '../lib/confirm.ts';
 import { formatRelative } from '../lib/format.ts';
@@ -9,10 +14,9 @@ import { Button } from '../ui/Button.tsx';
 import { IconButton } from '../ui/IconButton.tsx';
 import { ICON, TEXT } from '../ui/styles.ts';
 import { Composer } from './Composer.tsx';
-import { replyDraft } from './drafts.ts';
 import { NewVersionNotice } from './NewVersionNotice.tsx';
 import { PopoverHeader } from './Popover.tsx';
-import type { ReviewSession } from './session.ts';
+import type { ReviewSession } from './session/session.ts';
 
 function CommentItem({ comment, session }: { comment: Comment; session: ReviewSession }) {
     // The text being edited, or null when not editing.
@@ -23,18 +27,33 @@ function CommentItem({ comment, session }: { comment: Comment; session: ReviewSe
     const canDelete =
         !comment.deleted && session.canWrite.value && (own || session.shared.value.canModerate);
 
+    async function deleteComment() {
+        const confirmed = await confirmDialog({
+            title: 'Delete this comment?',
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (confirmed && session.canWrite.value) session.remove(comment);
+    }
+
+    async function submitEdit(body: string) {
+        setEditing(null);
+        const saved = await session.edit(comment, body);
+        if (!saved) setEditing((current) => current ?? body);
+    }
+
     return (
         <li class="group flex gap-2.5">
             <Avatar author={comment.author} />
             <div class="min-w-0 flex-1">
                 <div class="flex min-w-0 items-center gap-2 text-sm">
                     <AuthorName author={comment.author} />
-                    <span class="min-w-0 truncate text-stone-500 text-xs" title={comment.createdAt}>
+                    <span class={`min-w-0 truncate ${TEXT.meta}`} title={comment.createdAt}>
                         {formatRelative(comment.createdAt)}
                     </span>
                     {comment.editedAt ? (
                         <span
-                            class="shrink-0 text-stone-500 text-xs italic"
+                            class={`shrink-0 ${TEXT.meta} italic`}
                             title={`Edited ${formatRelative(comment.editedAt)}`}
                         >
                             Edited
@@ -48,17 +67,7 @@ function CommentItem({ comment, session }: { comment: Comment; session: ReviewSe
                             </IconButton>
                         ) : null}
                         {canDelete ? (
-                            <IconButton
-                                label="Delete"
-                                onClick={async () => {
-                                    const confirmed = await confirmDialog({
-                                        title: 'Delete this comment?',
-                                        confirmLabel: 'Delete',
-                                        danger: true,
-                                    });
-                                    if (confirmed) session.remove(comment);
-                                }}
-                            >
+                            <IconButton label="Delete" onClick={() => void deleteComment()}>
                                 <IconTrash size={ICON.md} />
                             </IconButton>
                         ) : null}
@@ -69,15 +78,9 @@ function CommentItem({ comment, session }: { comment: Comment; session: ReviewSe
                         <Composer
                             placeholder="Edit comment"
                             initial={editing}
+                            disabled={!canEdit}
                             submitLabel="Save"
-                            onSubmit={(body) => {
-                                setEditing(null);
-                                const saved = session.edit(comment, body);
-                                void saved.then((ok) => {
-                                    if (!ok) setEditing((current) => current ?? body);
-                                });
-                                return saved;
-                            }}
+                            onSubmit={submitEdit}
                             onCancel={() => setEditing(null)}
                         />
                     </div>
@@ -108,10 +111,13 @@ export function ThreadView({
     session: ReviewSession;
     onClose: () => void;
 }) {
-    const { canModerate, mockupId } = session.shared.value;
+    const { canModerate, me } = session.shared.value;
+    const draft = useMemo(() => session.drafts.reply(thread.id), [session, thread.id]);
     // Not on archived or outdated versions, which accept no changes.
     const canResolve = canModerate && session.canWrite.value;
     const resolved = thread.status === 'resolved';
+    // A guest joins as a viewer on their first reply.
+    const reopens = replyReopensThread(thread.status, me?.kind ?? 'viewer');
 
     return (
         <div class="flex max-h-[min(32rem,70vh)] flex-col">
@@ -150,19 +156,17 @@ export function ThreadView({
             </ol>
             <footer class="border-stone-100 border-t px-3 py-2.5">
                 {session.outdated.value ? (
-                    <NewVersionNotice class="text-stone-500 text-xs" />
+                    <NewVersionNotice class={TEXT.meta} />
                 ) : session.mayWrite.value ? (
                     <Composer
                         placeholder="Reply…"
-                        draftKey={replyDraft(mockupId, thread.id)}
-                        // A first reply joins the review, like a first pin.
-                        onSubmit={async (body) =>
-                            (await session.identity.join()) && session.reply(thread.id, body)
-                        }
+                        hint={reopens ? 'Replying will reopen this thread.' : undefined}
+                        draft={draft}
+                        onSubmit={(body) => void session.reply(thread.id, body)}
                         onCancel={onClose}
                     />
                 ) : (
-                    <p class="text-stone-500 text-xs">This mockup is archived.</p>
+                    <p class={TEXT.meta}>This mockup is archived.</p>
                 )}
             </footer>
         </div>

@@ -6,7 +6,7 @@ export function NewVersionNotice({ class: className }: { class?: string }) {
             <button
                 type="button"
                 onClick={() => location.reload()}
-                class="font-semibold underline underline-offset-2"
+                class="font-medium underline underline-offset-2"
             >
                 Reload
             </button>

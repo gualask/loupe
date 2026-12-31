@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ApiError, errorMessage } from './api.ts';
+import type { z } from 'zod';
+import { ApiError, api, errorMessage } from './api.ts';
 
 type State<T> =
     | { status: 'loading' }
@@ -14,6 +15,10 @@ export type Resource<T> = State<T> & {
     /** Changes the loaded data in place, e.g. after a saved edit. */
     update: (change: (data: T) => T) => void;
 };
+
+export function useApiResource<T>(path: string, schema: z.ZodType<T>) {
+    return useResource(path, (key) => api.get(key, schema));
+}
 
 /**
  * Loads `load(key)`, again whenever `key` changes; a null key waits. A response that arrives

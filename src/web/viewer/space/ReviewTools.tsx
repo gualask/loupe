@@ -6,19 +6,15 @@ import {
     IconMessage,
 } from '@tabler/icons-preact';
 import type { ComponentChildren, Ref } from 'preact';
-import { buttonClass, ICON } from '../ui/styles.ts';
-import type { SaveState } from './changes.ts';
-import { SHORTCUTS } from './shortcuts.ts';
+import { buttonClass, ICON, TEXT } from '../../ui/styles.ts';
+import type { SaveState } from '../session/changes.ts';
+import { SHORTCUTS } from '../shortcuts.ts';
 
-/**
- * A header action with an icon, labelled on wide screens and named by its tooltip otherwise; a
- * `tool` is one of the main review tools, at full strength.
- */
+/** Primary review action with a visible label on wide screens. */
 function ToolButton({
     label,
     shortcut,
     text,
-    tool = false,
     active = false,
     disabled = false,
     buttonRef,
@@ -28,8 +24,7 @@ function ToolButton({
     label: string;
     shortcut: string;
     /** Shown next to the icon on wide screens. */
-    text?: string;
-    tool?: boolean;
+    text: string;
     active?: boolean;
     disabled?: boolean;
     buttonRef?: Ref<HTMLButtonElement>;
@@ -45,10 +40,10 @@ function ToolButton({
             aria-pressed={active}
             aria-label={label}
             title={`${label} (${shortcut})`}
-            class={buttonClass(active ? 'primary' : tool ? 'tool' : 'ghost', 'sm')}
+            class={buttonClass(active ? 'primary' : 'tool', 'sm')}
         >
             {children}
-            {text ? <span class="hidden lg:inline">{text}</span> : null}
+            <span class="hidden lg:inline">{text}</span>
         </button>
     );
 }
@@ -64,7 +59,7 @@ export function SaveStatus({ state }: { state: SaveState }) {
     return (
         <span
             role="status"
-            class={`flex shrink-0 items-center gap-1 text-xs ${state === 'offline' ? 'text-amber-700' : 'text-stone-500'}`}
+            class={`flex shrink-0 items-center gap-1 ${state === 'offline' ? TEXT.warning : TEXT.meta}`}
         >
             {icon}
             {/* Icon only on narrow screens, where the header has no room for words. */}
@@ -97,7 +92,6 @@ export function ReviewTools({
                 label="Place a pin"
                 shortcut={SHORTCUTS.p.label}
                 text="Pin"
-                tool
                 active={inspecting}
                 disabled={!mayWrite}
                 onClick={onPin}
@@ -108,7 +102,6 @@ export function ReviewTools({
                 label="General comment"
                 shortcut={SHORTCUTS.c.label}
                 text="Comment"
-                tool
                 disabled={!mayWrite}
                 buttonRef={commentRef}
                 onClick={onComment}

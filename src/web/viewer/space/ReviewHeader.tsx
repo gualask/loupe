@@ -1,4 +1,5 @@
 import {
+    IconAlertTriangle,
     IconArrowLeft,
     IconDeviceDesktop,
     IconDeviceMobile,
@@ -9,15 +10,16 @@ import {
     IconLayoutSidebarRight,
 } from '@tabler/icons-preact';
 import type { ComponentChildren } from 'preact';
-import { type Author, authorKey } from '../../shared/api/reviews.ts';
-import { Avatar } from '../components/Avatar.tsx';
-import { useDocumentTitle } from '../lib/document-title.ts';
-import { Badge } from '../ui/Badge.tsx';
-import { IconButton } from '../ui/IconButton.tsx';
-import { LogoMark } from '../ui/Logo.tsx';
-import { Segmented } from '../ui/Segmented.tsx';
-import { buttonClass, ICON, TEXT, TOP_BAR_CLASS } from '../ui/styles.ts';
-import { SHORTCUTS } from './shortcuts.ts';
+import { type Author, authorKey } from '../../../shared/api/reviews.ts';
+import { Avatar } from '../../components/Avatar.tsx';
+import { useDocumentTitle } from '../../lib/document-title.ts';
+import { Badge } from '../../ui/Badge.tsx';
+import { IconButton } from '../../ui/IconButton.tsx';
+import { LogoMark } from '../../ui/Logo.tsx';
+import { Segmented } from '../../ui/Segmented.tsx';
+import { buttonClass, ICON, TEXT, TOP_BAR_CLASS } from '../../ui/styles.ts';
+import type { LoadState } from '../session/changes.ts';
+import { SHORTCUTS } from '../shortcuts.ts';
 
 /** Widths the mockup can be previewed at; null fills the window. */
 const VIEWPORTS = [
@@ -67,6 +69,7 @@ export function ReviewHeader({
     me,
     others,
     openCount,
+    threadLoad,
     panelOpen,
     onViewport,
     onToggleCompare,
@@ -89,6 +92,7 @@ export function ReviewHeader({
     /** Everyone else here now. */
     others: Author[];
     openCount: number;
+    threadLoad: LoadState;
     panelOpen: boolean;
     onViewport: (width: number | null) => void;
     /** Missing without earlier versions to compare with. */
@@ -126,25 +130,7 @@ export function ReviewHeader({
                 {tools}
             </div>
             <div class="flex shrink-0 items-center justify-end gap-2">
-                {others.length ? (
-                    <div class="flex -space-x-1.5" title="Also here now">
-                        {others.slice(0, MAX_AVATARS).map((author, i) => (
-                            <span
-                                key={authorKey(author)}
-                                class={AVATAR_TIERS.find((tier) => i < tier.shown)?.avatar}
-                            >
-                                <Avatar author={author} size="lg" />
-                            </span>
-                        ))}
-                        {AVATAR_TIERS.map((tier) => (
-                            <MoreCount
-                                key={tier.shown}
-                                count={others.length - tier.shown}
-                                class={tier.more}
-                            />
-                        ))}
-                    </div>
-                ) : null}
+                <Presence others={others} />
                 {/* Wide screens only: there is no room to set widths or compare on phones. */}
                 <div class="hidden items-center gap-2 lg:flex">
                     <Segmented
@@ -172,17 +158,12 @@ export function ReviewHeader({
                 >
                     {pinsHidden ? <IconEyeOff size={ICON.lg} /> : <IconEye size={ICON.lg} />}
                 </IconButton>
-                <button
-                    type="button"
-                    onClick={onTogglePanel}
-                    aria-pressed={panelOpen}
-                    aria-label={`Comments panel, ${openCount} open`}
-                    title="Comments panel"
-                    class={buttonClass('ghost', 'sm')}
-                >
-                    <IconLayoutSidebarRight size={ICON.lg} />
-                    <span class="tabular-nums">{openCount}</span>
-                </button>
+                <PanelButton
+                    openCount={openCount}
+                    load={threadLoad}
+                    open={panelOpen}
+                    onToggle={onTogglePanel}
+                />
                 {/* Last, where the account menu sits in the rest of the app, and set apart from
                     the controls: who is reviewing, not what they do. Gone with nothing in it. */}
                 <div class="flex items-center gap-2 before:h-5 before:w-px before:bg-stone-200 empty:hidden">
@@ -190,5 +171,59 @@ export function ReviewHeader({
                 </div>
             </div>
         </header>
+    );
+}
+
+function Presence({ others }: { others: Author[] }) {
+    if (!others.length) return null;
+    return (
+        <div class="flex -space-x-1.5" title="Also here now">
+            {others.slice(0, MAX_AVATARS).map((author, i) => (
+                <span
+                    key={authorKey(author)}
+                    class={AVATAR_TIERS.find((tier) => i < tier.shown)?.avatar}
+                >
+                    <Avatar author={author} size="lg" />
+                </span>
+            ))}
+            {AVATAR_TIERS.map((tier) => (
+                <MoreCount key={tier.shown} count={others.length - tier.shown} class={tier.more} />
+            ))}
+        </div>
+    );
+}
+
+function PanelButton({
+    openCount,
+    load,
+    open,
+    onToggle,
+}: {
+    openCount: number;
+    load: LoadState;
+    open: boolean;
+    onToggle: () => void;
+}) {
+    const panelStatus = {
+        ready: `${openCount} open`,
+        loading: 'loading',
+        failed: 'could not load all comments',
+    }[load];
+    return (
+        <button
+            type="button"
+            onClick={onToggle}
+            aria-pressed={open}
+            aria-label={`Comments panel, ${panelStatus}`}
+            title={load === 'failed' ? 'Could not load all comments' : 'Comments panel'}
+            class={buttonClass('ghost', 'sm')}
+        >
+            <IconLayoutSidebarRight size={ICON.lg} />
+            {load === 'failed' ? (
+                <IconAlertTriangle size={ICON.md} />
+            ) : (
+                <span class="tabular-nums">{load === 'ready' ? openCount : '…'}</span>
+            )}
+        </button>
     );
 }

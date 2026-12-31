@@ -6,7 +6,7 @@ import { awaitsReplySql } from './threads.ts';
 export type ProjectRow = typeof projects.$inferSelect;
 
 /** Ids of the joined threads with a status, for counting them once each. */
-const threadsWith = (status: 'open' | 'resolved') =>
+const threadsWith = (status: (typeof threads.$inferSelect)['status']) =>
     countDistinct(sql`case when ${threads.status} = ${status} then ${threads.id} end`);
 
 /**

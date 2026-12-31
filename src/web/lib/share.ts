@@ -1,11 +1,11 @@
+import { contentPath } from '../../shared/api/paths.ts';
 import type { Mockup } from '../../shared/api/projects.ts';
 
-/** The token at the end of a mockup's share link (`<public URL>/s/<token>`). */
-const shareToken = (mockup: Mockup) => mockup.shareUrl.slice(mockup.shareUrl.lastIndexOf('/') + 1);
-
-/** The review space of a mockup, within this app; with `viewerId`, filtered to their pins. */
-export const reviewSpaceHref = (mockup: Mockup, viewerId?: string) =>
-    `/s/${shareToken(mockup)}${viewerId ? `?viewer=${viewerId}` : ''}`;
+/** Use the server's review path on the current origin, including in development. */
+export function reviewSpaceHref({ shareUrl }: Mockup, viewerId?: string) {
+    const path = new URL(shareUrl).pathname.replace(/^\/+/, '/');
+    return viewerId ? `${path}?viewer=${encodeURIComponent(viewerId)}` : path;
+}
 
 /** The sandboxed document of a mockup's current version. */
-export const mockupContentSrc = (mockup: Mockup) => `/s/${shareToken(mockup)}/content`;
+export const mockupContentSrc = (mockup: Mockup) => contentPath(reviewSpaceHref(mockup));
